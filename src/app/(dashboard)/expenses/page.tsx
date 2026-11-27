@@ -1,5 +1,6 @@
 "use client";
 
+import { displayDateToIso } from "@/lib/fixedExpenseSliceDates";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -2629,6 +2630,8 @@ function ExpensesPageInner() {
             invoice_number: invoiceNumber || null,
             allocation_number: allocationNumber.trim() || null,
             reference_date: referenceDate || null,
+            // Paper date for the accountant views (accounting review, Summit).
+            document_value_date: referenceDate || null,
             subtotal: parseFloat(amountBeforeVat),
             vat_amount: calculatedVat,
             total_amount: totalWithVat,
@@ -2747,6 +2750,8 @@ function ExpensesPageInner() {
             allocation_number: allocationNumber.trim() || null,
             invoice_date: expenseDate,
             reference_date: referenceDate || null,
+            // Paper date for the accountant views (accounting review, Summit).
+            document_value_date: referenceDate || null,
             subtotal: parseFloat(amountBeforeVat),
             vat_amount: calculatedVat,
             total_amount: totalWithVat,
@@ -3476,6 +3481,14 @@ function ExpensesPageInner() {
           invoice_type: expenseType,
           attachment_url: attachmentUrl,
         };
+
+        // The accountant views read document_value_date (the date on the
+        // paper). Carry a value-date edit into it, but only when the user
+        // actually changed it: fixed-expense slices keep their month in
+        // reference_date and must not overwrite the paper date on every save.
+        if ((referenceDate || null) !== displayDateToIso(editingInvoice.referenceDate)) {
+          updateData.document_value_date = referenceDate || null;
+        }
 
         // Update clarification reason if editing a "בבירור" invoice (invoices only)
         if (editingInvoice.status === "בבירור" || editStatus === "clarification") {

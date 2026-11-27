@@ -70,3 +70,13 @@ export function fixedSliceDateFields(
   const sliceDate = resolveFixedSliceDate(chosenDate, placeholderDate);
   return sliceDate ? { invoice_date: sliceDate, reference_date: sliceDate } : {};
 }
+
+/** "DD.MM.YY" or "DD.MM.YYYY" (list display format) to "YYYY-MM-DD", or null. */
+export function displayDateToIso(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const parts = String(value).trim().split('.');
+  if (parts.length !== 3) return null;
+  const [dd, mm, yy] = parts;
+  const year = yy.length === 2 ? `20${yy}` : yy;
+  return `${year}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+}
