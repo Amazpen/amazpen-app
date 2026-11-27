@@ -19,6 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DatePickerField } from "@/components/ui/date-picker-field";
+import { isSliceDateOutsidePlaceholderMonth } from "@/lib/fixedExpenseSliceDates";
 
 // מספר הקצאה (Israeli Tax Authority allocation number) is required for
 // invoices whose total INCLUDING VAT reaches this amount. The allocation-number
@@ -2513,6 +2514,18 @@ export default function OCRForm({
           return;
         }
       }
+      // Each slice's date decides which month it lands in (invoice_date and
+      // reference_date). A date outside the placeholder's own month would
+      // move the expense to another month, so block it.
+      for (const id of allIds) {
+        const inv = fixedOpenInvoices.find(f => f.id === id);
+        const chosen = fixedInvoiceDates[id];
+        if (inv && chosen && isSliceDateOutsidePlaceholderMonth(chosen, inv.invoice_date)) {
+          const [y, m, d] = chosen.slice(0, 10).split('-');
+          alert(`התאריך שנבחר ל${inv.month} (${d}/${m}/${y}) לא נמצא באותו חודש.\n\nכל חלק של החלוקה נרשם בחודש שלו. נא לבחור תאריך בתוך ${inv.month}, או להשאיר את התאריך המקורי.`);
+          return;
+        }
+      }
     }
 
     // Duplicate warning — ask for confirmation before proceeding.
@@ -2745,8 +2758,9 @@ export default function OCRForm({
           ? additionalFixedInvoiceIds.map(id => ({
               invoice_id: id,
               total: parseFloat(fixedInvoiceAllocations[id] ?? '0') || 0,
-              // Per-month date override. null = keep the placeholder's existing date.
+              // Per-month date override. null = use the placeholder's own date.
               reference_date: fixedInvoiceDates[id] || null,
+              placeholder_date: fixedOpenInvoices.find(f => f.id === id)?.invoice_date || null,
             }))
           : undefined,
         // When extras exist, the primary's gross total also comes from the
@@ -2756,11 +2770,15 @@ export default function OCRForm({
         fixed_invoice_primary_total: additionalFixedInvoiceIds.length > 0 && linkToFixedInvoiceId
           ? (parseFloat(fixedInvoiceAllocations[linkToFixedInvoiceId] ?? '0') || 0)
           : undefined,
-        // Per-month date override for the primary invoice. Only set when the
-        // user actually picked a date in the allocation row (otherwise the
-        // server keeps the legacy formData.document_date / placeholder date).
-        fixed_invoice_primary_date: linkToFixedInvoiceId
+        // Per-month date override for the primary invoice. Only sent in the
+        // split flow, where the date picker is visible; a leftover pick from
+        // an earlier split must not move a single-month link. Without it the
+        // approve handler uses the placeholder's own invoice_date.
+        fixed_invoice_primary_date: linkToFixedInvoiceId && additionalFixedInvoiceIds.length > 0
           ? (fixedInvoiceDates[linkToFixedInvoiceId] || null)
+          : undefined,
+        fixed_invoice_primary_placeholder_date: linkToFixedInvoiceId
+          ? (fixedOpenInvoices.find(f => f.id === linkToFixedInvoiceId)?.invoice_date || null)
           : undefined,
         // Each entry carries the payment's amount so the approve handler can
         // split amount_allocated across payments without re-fetching them.

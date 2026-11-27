@@ -44,6 +44,7 @@ import { OcrBusinessHelpButton } from '@/components/onboarding/OcrBusinessHelpBu
 import { useToast } from "@/components/ui/toast";
 import ScannedDocumentsButton from '@/components/ocr/ScannedDocumentsButton';
 import { applyPartialPaymentAllocation } from '@/lib/payments/applyPartialPaymentAllocation';
+import { fixedSliceDateFields, resolveDocumentValueDate } from '@/lib/fixedExpenseSliceDates';
 
 interface Business {
   id: string;
@@ -420,6 +421,9 @@ export default function OCRBusinessPage() {
           supplierVatType = supRow?.vat_type ?? null;
         }
         const effectiveVatRate = supplierVatType === 'none' ? 0 : bizVatRate;
+        // The date printed on the paper (תאריך ערך the user typed), kept on
+        // every OCR-approved invoice for the accountant-facing views.
+        const documentValueDate = resolveDocumentValueDate(formData.value_date, formData.document_date);
 
         let createdInvoiceId: string | null = null;
         let createdPaymentId: string | null = null;
@@ -592,17 +596,23 @@ export default function OCRBusinessPage() {
               : docTotalAmount;
             const primaryVat = extras.length > 0 ? round2(docVat - extrasVatSum) : docVat;
             const primarySubtotal = extras.length > 0 ? round2(primaryTotal - primaryVat) : docSubtotal;
-            // Per-month date override — see /ocr/page.tsx for full rationale.
-            const primaryDate = (extras.length > 0 && formData.fixed_invoice_primary_date)
-              ? formData.fixed_invoice_primary_date
-              : null;
+            // Month rule for fixed-expense slices (single month AND split):
+            // reports group by reference_date and the recurring generator
+            // finds a month's placeholder by invoice_date, so each slice writes
+            // BOTH as its own month date (the per-month pick, else the
+            // placeholder's invoice_date), never the form dates. The paper
+            // date is kept in document_value_date. Full note in /ocr/page.tsx.
+            const primaryDateFields = fixedSliceDateFields(
+              extras.length > 0 ? formData.fixed_invoice_primary_date : null,
+              formData.fixed_invoice_primary_placeholder_date,
+            );
             const { data, error } = await supabase
               .from('invoices')
               .update({
                 invoice_number: formData.document_number || null,
                 allocation_number: formData.allocation_number || null,
-                invoice_date: primaryDate || formData.document_date,
-                reference_date: formData.value_date || primaryDate || formData.document_date,
+                ...primaryDateFields,
+                document_value_date: documentValueDate,
                 discount_amount: parseFloat(formData.discount_amount || '0') || 0,
                 discount_percentage: parseFloat(formData.discount_percentage || '0') || 0,
                 subtotal: primarySubtotal,
@@ -623,10 +633,14 @@ export default function OCRBusinessPage() {
                 const exTotal = extra.total;
                 const exVat = extra.vat;
                 const exSubtotal = extra.subtotal;
-                const exDate = extra.reference_date || null;
+                // Same month rule as the primary: this slice's own month date
+                // goes into invoice_date and reference_date; the paper date
+                // goes into document_value_date.
                 const update: Record<string, unknown> = {
                   invoice_number: formData.document_number || null,
                   allocation_number: formData.allocation_number || null,
+                  ...fixedSliceDateFields(extra.reference_date, extra.placeholder_date),
+                  document_value_date: documentValueDate,
                   subtotal: exSubtotal,
                   vat_amount: exVat,
                   total_amount: exTotal,
@@ -634,12 +648,6 @@ export default function OCRBusinessPage() {
                   notes: formData.notes || null,
                   attachment_url: ocrImageUrl,
                 };
-                if (exDate) {
-                  // exDate sets the month (invoice_date); keep reference_date
-                  // (תאריך ערך) as the form's value_date so they stay independent.
-                  update.invoice_date = exDate;
-                  update.reference_date = formData.value_date || exDate;
-                }
                 const { error: exError } = await supabase
                   .from('invoices')
                   .update(update)
@@ -660,6 +668,7 @@ export default function OCRBusinessPage() {
                 allocation_number: formData.allocation_number || null,
                 invoice_date: formData.document_date,
                 reference_date: formData.value_date || formData.document_date,
+                document_value_date: documentValueDate,
                 discount_amount: parseFloat(formData.discount_amount || '0') || 0,
                 discount_percentage: parseFloat(formData.discount_percentage || '0') || 0,
                 subtotal: parseFloat(formData.amount_before_vat),
@@ -931,6 +940,7 @@ export default function OCRBusinessPage() {
               supplier_id: formData.supplier_id,
               invoice_date: formData.document_date,
               reference_date: formData.value_date || formData.document_date,
+              document_value_date: documentValueDate,
               invoice_number: formData.document_number,
               allocation_number: formData.allocation_number || null,
               subtotal: subtotal,

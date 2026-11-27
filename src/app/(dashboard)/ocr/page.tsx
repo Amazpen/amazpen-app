@@ -29,6 +29,7 @@ import { uploadFile } from '@/lib/uploadFile';
 import { useToast } from "@/components/ui/toast";
 import ScannedDocumentsButton from '@/components/ocr/ScannedDocumentsButton';
 import { applyPartialPaymentAllocation } from '@/lib/payments/applyPartialPaymentAllocation';
+import { fixedSliceDateFields, resolveDocumentValueDate } from '@/lib/fixedExpenseSliceDates';
 
 interface Business {
   id: string;
@@ -574,6 +575,11 @@ export default function OCRPage() {
           supplierVatType = supRow?.vat_type ?? null;
         }
         const effectiveVatRate = supplierVatType === 'none' ? 0 : bizVatRate;
+        // The date printed on the paper (תאריך ערך the user typed), kept on
+        // every OCR-approved invoice for the accountant-facing views. Fixed-
+        // expense slices write their own month into invoice_date and
+        // reference_date, so this is the only place the paper date survives.
+        const documentValueDate = resolveDocumentValueDate(formData.value_date, formData.document_date);
 
         let createdInvoiceId: string | null = null;
         let createdPaymentId: string | null = null;
@@ -762,22 +768,26 @@ export default function OCRPage() {
               : docTotalAmount;
             const primaryVat = extras.length > 0 ? round2(docVat - extrasVatSum) : docVat;
             const primarySubtotal = extras.length > 0 ? round2(primaryTotal - primaryVat) : docSubtotal;
-            // Per-month date override for the primary slice. When the user
-            // picked a date in the allocation row it sets the invoice_date
-            // (which month the expense lands in). The reference_date (תאריך
-            // ערך) stays the value_date the user entered on the form — they
-            // are independent fields and must not be collapsed into one, or
-            // editing the invoice later shows the same date in both fields.
-            const primaryDate = (extras.length > 0 && formData.fixed_invoice_primary_date)
-              ? formData.fixed_invoice_primary_date
-              : null;
+            // Month rule for fixed-expense slices (single month AND split):
+            // reports, the expenses page, the dashboard and the P&L group by
+            // reference_date, and the recurring generator finds a month's
+            // placeholder by invoice_date. So each slice writes BOTH dates as
+            // its own month date: the per-month date picked in the allocation
+            // row, otherwise the placeholder's existing invoice_date. Never the
+            // form's value_date / document_date, which would pull every slice
+            // into the paper's month. The paper date (תאריך ערך the user typed)
+            // is kept in document_value_date for the accountant.
+            const primaryDateFields = fixedSliceDateFields(
+              extras.length > 0 ? formData.fixed_invoice_primary_date : null,
+              formData.fixed_invoice_primary_placeholder_date,
+            );
             const { data, error } = await supabase
               .from('invoices')
               .update({
                 invoice_number: formData.document_number || null,
                 allocation_number: formData.allocation_number || null,
-                invoice_date: primaryDate || formData.document_date,
-                reference_date: formData.value_date || primaryDate || formData.document_date,
+                ...primaryDateFields,
+                document_value_date: documentValueDate,
                 discount_amount: parseFloat(formData.discount_amount || '0') || 0,
                 discount_percentage: parseFloat(formData.discount_percentage || '0') || 0,
                 subtotal: primarySubtotal,
@@ -798,19 +808,21 @@ export default function OCRPage() {
 
             // Mirror the update onto each extra placeholder. We don't fail
             // the whole save if one extra fails — we surface the error and
-            // continue. When the user picked a per-month date in the
-            // allocation row we apply it; otherwise the placeholder keeps
-            // its existing date (legacy behaviour — the placeholder date is
-            // already the right month).
+            // continue. Same month rule as the primary: invoice_date and
+            // reference_date both get this slice's own month date (the
+            // per-month pick, else the placeholder's invoice_date), so each
+            // slice is counted in its own month in every report. The paper
+            // date goes to document_value_date.
             if (!error && extras.length > 0) {
               for (const extra of extraSlices) {
                 const exTotal = extra.total;
                 const exVat = extra.vat;
                 const exSubtotal = extra.subtotal;
-                const exDate = extra.reference_date || null;
                 const update: Record<string, unknown> = {
                   invoice_number: formData.document_number || null,
                   allocation_number: formData.allocation_number || null,
+                  ...fixedSliceDateFields(extra.reference_date, extra.placeholder_date),
+                  document_value_date: documentValueDate,
                   subtotal: exSubtotal,
                   vat_amount: exVat,
                   total_amount: exTotal,
@@ -819,13 +831,6 @@ export default function OCRPage() {
                   attachment_url: ocrImageUrl,
                   payment_verified_at: new Date().toISOString(),
                 };
-                if (exDate) {
-                  // exDate sets which month this slice lands in (invoice_date).
-                  // Keep reference_date (תאריך ערך) as the form's value_date so
-                  // the two date fields stay independent.
-                  update.invoice_date = exDate;
-                  update.reference_date = formData.value_date || exDate;
-                }
                 const { error: exError } = await supabase
                   .from('invoices')
                   .update(update)
@@ -846,6 +851,7 @@ export default function OCRPage() {
                 allocation_number: formData.allocation_number || null,
                 invoice_date: formData.document_date,
                 reference_date: formData.value_date || formData.document_date,
+                document_value_date: documentValueDate,
                 discount_amount: parseFloat(formData.discount_amount || '0') || 0,
                 discount_percentage: parseFloat(formData.discount_percentage || '0') || 0,
                 subtotal: parseFloat(formData.amount_before_vat),
@@ -1119,6 +1125,7 @@ export default function OCRPage() {
               supplier_id: formData.supplier_id,
               invoice_date: formData.document_date,
               reference_date: formData.value_date || formData.document_date,
+              document_value_date: documentValueDate,
               invoice_number: formData.document_number,
               allocation_number: formData.allocation_number || null,
               subtotal: subtotal,

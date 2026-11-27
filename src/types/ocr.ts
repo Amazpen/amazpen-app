@@ -129,15 +129,21 @@ export interface OCRFormData {
   // primary in link_to_fixed_invoice_id keeps its own slice in
   // fixed_invoice_primary_total. The approve handler derives each month's
   // vat_amount + subtotal from the gross slice.
-  link_to_fixed_invoice_extras?: Array<{ invoice_id: string; total: number; reference_date?: string | null }>;
+  // reference_date = the per-month date the user picked (null = not edited);
+  // placeholder_date = that placeholder's existing invoice_date, the fallback
+  // so each slice stays in its own month (see lib/fixedExpenseSliceDates.ts).
+  link_to_fixed_invoice_extras?: Array<{ invoice_id: string; total: number; reference_date?: string | null; placeholder_date?: string | null }>;
   // When the multi-month flow is active this overrides the document-level
   // total_amount for the primary invoice's gross total. total_amount still
   // represents the whole document (the sum across all months).
   fixed_invoice_primary_total?: number;
-  // Per-month date override for the primary invoice in the multi-month flow.
-  // YYYY-MM-DD. When omitted the existing placeholder date is kept (matches
-  // legacy single-month behaviour).
+  // Per-month date override for the primary invoice, only in the multi-month
+  // flow (the date picker exists only there). YYYY-MM-DD. When omitted the
+  // primary placeholder's own invoice_date is used.
   fixed_invoice_primary_date?: string | null;
+  // The primary placeholder's existing invoice_date (YYYY-MM-DD), carried so
+  // the approve handler can keep the slice in its own month without a fetch.
+  fixed_invoice_primary_placeholder_date?: string | null;
   // Unlinked payments: when existing payments to this supplier have no invoice
   // yet, the reviewer can pick one or more to attach the freshly created
   // invoice to them. Each entry carries the payment's total so the approve
