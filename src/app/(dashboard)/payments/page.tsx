@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { uploadFile } from "@/lib/uploadFile";
 import { convertPdfToImage } from "@/lib/pdfToImage";
 import { fetchPaidByInvoice, openBalanceOf } from "@/lib/payments/paidByInvoice";
+import { paperDateOf } from "@/lib/fixedExpenseSliceDates";
 import { useFormDraft } from "@/hooks/useFormDraft";
 import SupplierSearchSelect from "@/components/ui/SupplierSearchSelect";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -2127,7 +2128,7 @@ function PaymentsPageInner() {
         supabase
           .from("invoices")
           .select(`
-            id, business_id, supplier_id, invoice_number, invoice_date, reference_date, total_amount,
+            id, business_id, supplier_id, invoice_number, invoice_date, reference_date, document_value_date, total_amount,
             amount_paid, status, payment_verified_at, attachment_url,
             supplier:suppliers(
               id, name, payment_terms_days, default_payment_method, default_credit_card_id, parent_category_id
@@ -2169,6 +2170,7 @@ function PaymentsPageInner() {
         invoice_number: string | null;
         invoice_date: string;
         reference_date: string | null;
+        document_value_date: string | null;
         total_amount: number | string;
         amount_paid: number | string | null;
         status: string | null;
@@ -2282,9 +2284,12 @@ function PaymentsPageInner() {
         // should land at the end of the FOLLOWING month, not 30 days after the
         // invoice. Implementation: take the invoice month-end, add the terms
         // days, then snap to that month's end.
-        let dueDate = inv.invoice_date;
+        // Counted from the date printed on the bill: a fixed-expense slice
+        // keeps its month in invoice_date and the paper date apart.
+        const billDate = paperDateOf(inv);
+        let dueDate = billDate;
         if (!isStandingOrder && terms && terms > 0) {
-          const [y, m, d] = inv.invoice_date.split("T")[0].split("-").map(Number);
+          const [y, m, d] = billDate.split("T")[0].split("-").map(Number);
           // End of the invoice's month.
           const invMonthEnd = new Date(y, (m || 1), 0);
           // Add the credit days, then snap to the end of whatever month we land in.
@@ -2314,7 +2319,7 @@ function PaymentsPageInner() {
           supplierId,
           supplierName,
           invoiceNumber: inv.invoice_number,
-          invoiceDate: inv.invoice_date,
+          invoiceDate: billDate,
           monthKey,
           monthLabel,
           totalAmount: total,

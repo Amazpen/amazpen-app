@@ -80,3 +80,34 @@ export function displayDateToIso(value: string | null | undefined): string | nul
   const year = yy.length === 2 ? `20${yy}` : yy;
   return `${year}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
 }
+
+/**
+ * What to write into `document_value_date` when the value date ("תאריך ערך",
+ * reference_date) of an invoice is edited. `undefined` = leave the column as
+ * it is.
+ *
+ * A fixed-expense slice keeps its month in reference_date and the paper date
+ * apart in document_value_date, so editing the slice must not overwrite the
+ * paper date. Copy the new value date only when the row has no separate paper
+ * date: document_value_date is empty or equal to the old reference_date.
+ */
+export function documentValueDateOnValueDateEdit(
+  newReferenceDate: string | null | undefined,
+  oldReferenceDate: string | null | undefined,
+  oldDocumentValueDate: string | null | undefined,
+): string | null | undefined {
+  const next = toDateOnly(newReferenceDate);
+  const prev = toDateOnly(oldReferenceDate);
+  if (next === prev) return undefined;
+  const paper = toDateOnly(oldDocumentValueDate);
+  if (paper === null || paper === prev) return next;
+  return undefined;
+}
+
+/** The date printed on the bill: document_value_date, else invoice_date. */
+export function paperDateOf(row: {
+  document_value_date?: string | null;
+  invoice_date: string;
+}): string {
+  return toDateOnly(row.document_value_date) ?? row.invoice_date;
+}

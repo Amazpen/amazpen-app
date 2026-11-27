@@ -359,9 +359,10 @@ export default function AccountingReviewPage() {
       if (!dateFilterDisabled) {
         const startStr = toLocalDateStr(dateRange.start);
         const endStr = toLocalDateStr(dateRange.end);
-        // Filter by document date (reference_date). Fall back to invoice_date
-        // only when reference_date is NULL — otherwise invoices entered with a
-        // value date in a different month would slip through the window.
+        // Filter by the accounting month (reference_date). Fall back to
+        // invoice_date only when reference_date is NULL. Note: the date column
+        // shows the paper date (document_value_date), so a fixed-expense slice
+        // appears in its slice month's window with its paper date.
         q = q.or(
           `and(reference_date.gte.${startStr},reference_date.lte.${endStr}),and(reference_date.is.null,invoice_date.gte.${startStr},invoice_date.lte.${endStr})`,
         );
@@ -372,8 +373,9 @@ export default function AccountingReviewPage() {
       if (debouncedReference) {
         q = q.ilike("invoice_number", `%${debouncedReference}%`);
       }
-      // Sort by document date (reference_date) — the column the user sees in
-      // the table. Fall back to invoice_date when reference_date is NULL so
+      // Sort by the accounting month (reference_date); for fixed-expense
+      // slices this is not the paper date the table shows. Fall back to
+      // invoice_date when reference_date is NULL so
       // legacy rows still land somewhere sensible. Tie-break by id so paging
       // stays stable when multiple invoices share a date.
       return q

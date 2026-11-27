@@ -5,6 +5,8 @@ import {
   isSliceDateOutsidePlaceholderMonth,
   displayDateToIso,
   toMonthKey,
+  documentValueDateOnValueDateEdit,
+  paperDateOf,
 } from './fixedExpenseSliceDates';
 
 describe('fixed-expense slice dates', () => {
@@ -53,5 +55,30 @@ describe('fixed-expense slice dates', () => {
     expect(displayDateToIso('1.7.2026')).toBe('2026-07-01');
     expect(displayDateToIso('')).toBeNull();
     expect(displayDateToIso('bad')).toBeNull();
+  });
+});
+
+describe('documentValueDateOnValueDateEdit', () => {
+  it('leaves the column alone when the value date did not change', () => {
+    expect(documentValueDateOnValueDateEdit('2026-08-01', '2026-08-01', '2026-07-15')).toBeUndefined();
+  });
+  it('keeps the paper date of a fixed-expense slice when its value date is edited', () => {
+    // Slice of a July paper booked in August: reference_date is August, paper date July.
+    expect(documentValueDateOnValueDateEdit('2026-08-20', '2026-08-01', '2026-07-15')).toBeUndefined();
+  });
+  it('copies the new value date when there was no separate paper date', () => {
+    expect(documentValueDateOnValueDateEdit('2026-08-20', '2026-08-01', null)).toBe('2026-08-20');
+    expect(documentValueDateOnValueDateEdit('2026-08-20', '2026-08-01', '2026-08-01')).toBe('2026-08-20');
+  });
+  it('clears it when the value date is cleared on a row without a separate paper date', () => {
+    expect(documentValueDateOnValueDateEdit(null, '2026-08-01', '2026-08-01')).toBeNull();
+  });
+});
+
+describe('paperDateOf', () => {
+  it('prefers the paper date, else invoice_date', () => {
+    expect(paperDateOf({ document_value_date: '2026-07-15', invoice_date: '2026-08-01' })).toBe('2026-07-15');
+    expect(paperDateOf({ document_value_date: null, invoice_date: '2026-08-01' })).toBe('2026-08-01');
+    expect(paperDateOf({ invoice_date: '2026-08-01' })).toBe('2026-08-01');
   });
 });

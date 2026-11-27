@@ -551,6 +551,10 @@ export function ConsolidatedInvoiceModal({
             // displays (reference_date || invoice_date). Keep it in sync with
             // invoice_date, otherwise editing the date silently reverts in the UI.
             reference_date: invoiceDate,
+            // The accountant views (accounting review, Summit) show
+            // document_value_date when set (OCR-created markezets set it), so a
+            // corrected date must land there too.
+            document_value_date: invoiceDate,
             invoice_number: invoiceNumber.trim(),
             subtotal,
             vat_amount: vatAmount,

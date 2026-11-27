@@ -23,6 +23,7 @@ import { DatePickerField } from "@/components/ui/date-picker-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
 import { openBalanceOf } from "@/lib/payments/paidByInvoice";
+import { paperDateOf } from "@/lib/fixedExpenseSliceDates";
 
 interface Supplier {
   id: string;
@@ -243,19 +244,24 @@ export default function KartesetCheckPanel({ businessId, suppliers, initialSuppl
     setIsLoading(true);
     const supabase = createClient();
     try {
-      type PriorInvoice = { id: string; invoice_number: string | null; invoice_date: string; total_amount: number | string | null; karteset_checked_at: string | null };
-      const priorSelect = "id, invoice_number, invoice_date, total_amount, karteset_checked_at";
+      type PriorInvoice = { id: string; invoice_number: string | null; invoice_date: string; document_value_date: string | null; total_amount: number | string | null; karteset_checked_at: string | null };
+      const priorSelect = "id, invoice_number, invoice_date, document_value_date, total_amount, karteset_checked_at";
+      // The supplier's ledger lists bills by the date printed on the paper.
+      // A fixed-expense slice keeps its month in invoice_date and the paper
+      // date in document_value_date, so match on the paper date when there is
+      // one, else on invoice_date.
+      const inRangeByPaperDate = `and(document_value_date.gte.${dateFrom},document_value_date.lte.${dateTo}),and(document_value_date.is.null,invoice_date.gte.${dateFrom},invoice_date.lte.${dateTo})`;
+      const beforeRangeByPaperDate = `document_value_date.lt.${dateFrom},and(document_value_date.is.null,invoice_date.lt.${dateFrom})`;
 
       const [invoicesRes, paymentsRes, priorOpenInvoices] = await Promise.all([
         supabase
           .from("invoices")
-          .select("id, invoice_number, invoice_date, total_amount, status, karteset_checked_at")
+          .select("id, invoice_number, invoice_date, document_value_date, total_amount, status, karteset_checked_at")
           .eq("business_id", businessId)
           .eq("supplier_id", supplierId)
           .is("deleted_at", null)
           .neq("status", "cancelled")
-          .gte("invoice_date", dateFrom)
-          .lte("invoice_date", dateTo)
+          .or(inRangeByPaperDate)
           .order("invoice_date", { ascending: true }),
         supabase
           .from("payments")
@@ -280,7 +286,7 @@ export default function KartesetCheckPanel({ businessId, suppliers, initialSuppl
               .eq("supplier_id", supplierId)
               .is("deleted_at", null)
               .not("status", "in", "(paid,cancelled)")
-              .lt("invoice_date", dateFrom)
+              .or(beforeRangeByPaperDate)
               .order("invoice_date", { ascending: true })
               .order("id", { ascending: true })
               .range(from, to)
@@ -321,7 +327,7 @@ export default function KartesetCheckPanel({ businessId, suppliers, initialSuppl
             .eq("supplier_id", supplierId)
             .is("deleted_at", null)
             .eq("status", "paid")
-            .lt("invoice_date", dateFrom)
+            .or(beforeRangeByPaperDate)
             .order("id")
             .range(from, to)
       );
@@ -340,7 +346,7 @@ export default function KartesetCheckPanel({ businessId, suppliers, initialSuppl
         merged.push({
           kind: "invoice",
           id: inv.id,
-          date: inv.invoice_date,
+          date: paperDateOf(inv),
           reference: inv.invoice_number || null,
           total: open,
           statusLabel: "יתרה מתקופה קודמת",
@@ -362,7 +368,7 @@ export default function KartesetCheckPanel({ businessId, suppliers, initialSuppl
         merged.push({
           kind: "invoice",
           id: inv.id,
-          date: inv.invoice_date,
+          date: paperDateOf(inv),
           reference: inv.invoice_number || null,
           total: Number(inv.total_amount) || 0,
           statusLabel,
