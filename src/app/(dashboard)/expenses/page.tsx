@@ -1,6 +1,6 @@
 "use client";
 
-import { displayDateToIso, documentValueDateOnValueDateEdit, fixedSliceDateFields, toDateOnly } from "@/lib/fixedExpenseSliceDates";
+import { fixedSliceDateFields } from "@/lib/fixedExpenseSliceDates";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -79,7 +79,6 @@ interface Invoice {
   clarification_reason: string | null;
   approval_status: string | null;
   reference_date: string | null;
-  document_value_date?: string | null;
   // Joined data
   supplier?: Supplier;
   creator_name?: string;
@@ -138,9 +137,6 @@ interface InvoiceDisplay {
   approval_status: string | null;
   referenceDate: string | null;
   invoiceDate?: string | null;
-  // Date printed on the paper (YYYY-MM-DD), kept apart from reference_date
-  // for fixed-expense slices. Null when the row has no separate paper date.
-  documentValueDate?: string | null;
   linkedPayments: { id: string; paymentId: string; amount: number; method: string; date: string; checkNumber: string; installmentNumber: number | null; installmentsCount: number | null; referenceNumber: string; creditCardId: string | null; receiptUrl: string | null; notes: string | null }[];
   linkedDeliveryNotes: { id: string; deliveryNoteNumber: string; date: string; amount: number; subtotal: number; attachmentUrl: string | null; attachmentUrls: string[]; notes: string }[];
   documentType: "invoice" | "delivery_note";
@@ -743,7 +739,6 @@ function ExpensesPageInner() {
               approval_status: inv.approval_status || null,
               referenceDate: inv.reference_date ? formatDateString(inv.reference_date) : null,
               invoiceDate: inv.invoice_date ? formatDateString(inv.invoice_date) : null,
-              documentValueDate: toDateOnly(inv.document_value_date),
               linkedPayments,
               linkedDeliveryNotes: [],
               documentType: "invoice" as const,
@@ -1875,7 +1870,6 @@ function ExpensesPageInner() {
         approval_status: inv.approval_status || null,
         referenceDate: inv.reference_date ? formatDateString(inv.reference_date) : null,
         invoiceDate: inv.invoice_date ? formatDateString(inv.invoice_date) : null,
-        documentValueDate: toDateOnly(inv.document_value_date),
         linkedPayments,
         linkedDeliveryNotes: [],
         documentType: inv._documentType || "invoice",
@@ -2760,8 +2754,6 @@ function ExpensesPageInner() {
             allocation_number: allocationNumber.trim() || null,
             invoice_date: expenseDate,
             reference_date: referenceDate || null,
-            // Paper date for the accountant views (accounting review, Summit).
-            document_value_date: referenceDate || null,
             subtotal: parseFloat(amountBeforeVat),
             vat_amount: calculatedVat,
             total_amount: totalWithVat,
@@ -3466,8 +3458,6 @@ function ExpensesPageInner() {
       // persist (previously this always hit `invoices`, so DN edits silently
       // did nothing — the user saw the form close but the data didn't change).
       let updateData: Record<string, unknown>;
-      // New paper date written by this save; undefined = unchanged.
-      let editedDocumentValueDate: string | null | undefined;
       if (isDN) {
         updateData = {
           supplier_id: selectedSupplier,
@@ -3494,19 +3484,10 @@ function ExpensesPageInner() {
           attachment_url: attachmentUrl,
         };
 
-        // The accountant views read document_value_date (the date on the
-        // paper). Carry a value-date edit into it only when the row has no
-        // separate paper date: a fixed-expense slice keeps its month in
-        // reference_date and its paper date in document_value_date, and
-        // editing the slice must not overwrite the paper date.
-        editedDocumentValueDate = documentValueDateOnValueDateEdit(
-          referenceDate || null,
-          displayDateToIso(editingInvoice.referenceDate),
-          editingInvoice.documentValueDate,
-        );
-        if (editedDocumentValueDate !== undefined) {
-          updateData.document_value_date = editedDocumentValueDate;
-        }
+        // document_value_date is deliberately not written here. It is set only
+        // on fixed-expense slices (their paper date, apart from the slice
+        // month in reference_date) and must survive an edit; ordinary rows
+        // keep it NULL and every reader falls back to their own dates.
 
         // Update clarification reason if editing a "בבירור" invoice (invoices only)
         if (editingInvoice.status === "בבירור" || editStatus === "clarification") {
@@ -3724,7 +3705,7 @@ function ExpensesPageInner() {
               attachmentUrl,
               attachmentUrls: newAttachmentUrls,
               referenceDate: refDisplayDate,
-              ...(editedDocumentValueDate !== undefined ? { documentValueDate: editedDocumentValueDate } : {}),
+              invoiceDate: displayDate,
               status: newStatusLabel,
               statusRaw: newStatusRaw,
             }
@@ -4518,7 +4499,6 @@ function ExpensesPageInner() {
         approval_status: inv.approval_status || null,
         referenceDate: inv.reference_date ? formatDateString(inv.reference_date) : null,
         invoiceDate: inv.invoice_date ? formatDateString(inv.invoice_date) : null,
-        documentValueDate: toDateOnly(inv.document_value_date),
         linkedPayments: [],
         linkedDeliveryNotes: [],
         documentType: "invoice",
