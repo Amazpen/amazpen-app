@@ -1,6 +1,6 @@
 "use client";
 
-import { fixedSliceDateFields } from "@/lib/fixedExpenseSliceDates";
+import { fixedSliceDateFields, manualLinkPaperDate } from "@/lib/fixedExpenseSliceDates";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -2635,7 +2635,9 @@ function ExpensesPageInner() {
             invoice_number: invoiceNumber || null,
             allocation_number: allocationNumber.trim() || null,
             ...fixedSliceDateFields(null, pickedPlaceholder?.invoice_date),
-            document_value_date: referenceDate || expenseDate || null,
+            // Both date fields start as today: an untouched date is not the
+            // paper's date, so NULL then (readers fall back to the placeholder).
+            document_value_date: manualLinkPaperDate(referenceDate, expenseDate, toLocalDateStr(new Date())),
             subtotal: parseFloat(amountBeforeVat),
             vat_amount: calculatedVat,
             total_amount: totalWithVat,

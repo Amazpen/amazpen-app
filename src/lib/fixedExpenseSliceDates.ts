@@ -92,3 +92,39 @@ export function paperDateOf(row: {
 }): string {
   return toDateOnly(row.document_value_date) ?? row.invoice_date;
 }
+
+/**
+ * Paper date for a bill linked by hand (in /expenses) to a fixed-expense
+ * month. Both date fields start as today, so a date still equal to today
+ * means the user never set it: store NULL then, and every reader falls back
+ * to the placeholder's own month (decision 28.11.2026). Otherwise the value
+ * date wins, then the invoice date.
+ */
+export function manualLinkPaperDate(
+  referenceDate: string | null | undefined,
+  expenseDate: string | null | undefined,
+  today: string,
+): string | null {
+  const ref = toDateOnly(referenceDate);
+  if (ref && ref !== today) return ref;
+  const inv = toDateOnly(expenseDate);
+  if (inv && inv !== today) return inv;
+  return null;
+}
+
+/**
+ * The date a pending payment's due date is counted from. Normally the bill's
+ * paper date. A standing order (הוראת קבע) is debited month by month, so for
+ * a slice of a split bill it is the later of the slice month (invoice_date)
+ * and the paper date (decision 28.11.2026).
+ */
+export function dueDateBase(
+  row: { document_value_date?: string | null; invoice_date: string },
+  isStandingOrder: boolean,
+): string {
+  const paper = paperDateOf(row);
+  if (!isStandingOrder) return paper;
+  const slice = toDateOnly(row.invoice_date) ?? row.invoice_date;
+  const paperDay = toDateOnly(paper) ?? paper;
+  return slice > paperDay ? row.invoice_date : paper;
+}

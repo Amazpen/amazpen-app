@@ -16,7 +16,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { uploadFile } from "@/lib/uploadFile";
 import { convertPdfToImage } from "@/lib/pdfToImage";
 import { fetchPaidByInvoice, openBalanceOf } from "@/lib/payments/paidByInvoice";
-import { paperDateOf } from "@/lib/fixedExpenseSliceDates";
+import { dueDateBase, paperDateOf } from "@/lib/fixedExpenseSliceDates";
 import { useFormDraft } from "@/hooks/useFormDraft";
 import SupplierSearchSelect from "@/components/ui/SupplierSearchSelect";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -2285,9 +2285,11 @@ function PaymentsPageInner() {
         // invoice. Implementation: take the invoice month-end, add the terms
         // days, then snap to that month's end.
         // Counted from the date printed on the bill: a fixed-expense slice
-        // keeps its month in invoice_date and the paper date apart.
+        // keeps its month in invoice_date and the paper date apart. A
+        // standing order is debited month by month, so its slices count from
+        // the later of the slice month and the paper date.
         const billDate = paperDateOf(inv);
-        let dueDate = billDate;
+        let dueDate = dueDateBase(inv, isStandingOrder);
         if (!isStandingOrder && terms && terms > 0) {
           const [y, m, d] = billDate.split("T")[0].split("-").map(Number);
           // End of the invoice's month.

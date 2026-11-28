@@ -6,6 +6,8 @@ import {
   displayDateToIso,
   toMonthKey,
   paperDateOf,
+  manualLinkPaperDate,
+  dueDateBase,
 } from './fixedExpenseSliceDates';
 
 describe('fixed-expense slice dates', () => {
@@ -62,5 +64,35 @@ describe('paperDateOf', () => {
     expect(paperDateOf({ document_value_date: '2026-07-15', invoice_date: '2026-08-01' })).toBe('2026-07-15');
     expect(paperDateOf({ document_value_date: null, invoice_date: '2026-08-01' })).toBe('2026-08-01');
     expect(paperDateOf({ invoice_date: '2026-08-01' })).toBe('2026-08-01');
+  });
+});
+
+describe('manualLinkPaperDate', () => {
+  const today = '2026-11-28';
+  it('stores nothing when both dates were left on today', () => {
+    expect(manualLinkPaperDate(today, today, today)).toBeNull();
+  });
+  it('uses the value date the user set', () => {
+    expect(manualLinkPaperDate('2026-07-15', today, today)).toBe('2026-07-15');
+  });
+  it('falls back to the invoice date the user set', () => {
+    expect(manualLinkPaperDate(today, '2026-07-10', today)).toBe('2026-07-10');
+  });
+});
+
+describe('dueDateBase', () => {
+  const slice = { document_value_date: '2026-01-05', invoice_date: '2026-05-10' };
+  it('standing order: the May slice of a January paper is counted from May', () => {
+    expect(dueDateBase(slice, true)).toBe('2026-05-10');
+  });
+  it('standing order: paper later than the slice month keeps the paper date', () => {
+    expect(dueDateBase({ document_value_date: '2026-05-20', invoice_date: '2026-05-10' }, true)).toBe('2026-05-20');
+  });
+  it('other terms count from the paper date', () => {
+    expect(dueDateBase(slice, false)).toBe('2026-01-05');
+  });
+  it('ordinary rows (no paper date) count from invoice_date', () => {
+    expect(dueDateBase({ document_value_date: null, invoice_date: '2026-05-10' }, true)).toBe('2026-05-10');
+    expect(dueDateBase({ document_value_date: null, invoice_date: '2026-05-10' }, false)).toBe('2026-05-10');
   });
 });
