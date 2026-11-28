@@ -151,3 +151,16 @@ Production (`master`, deployed via Dokploy app `gwRa6aVPZ7M34yLydoNFx`) is at `5
 - Next: (1) wait for David on the 12 old bills; (2) David's answer on the 12 old bills, then the data fix; (3) separate change: old bugs from round-2/round-3 JSON, reproduce each first; intake/expense/route.ts:142,172 same collapse; old mis-dated slices need David's ok (copy reference_date into document_value_date BEFORE moving dates).
 - 28.11 David approved ALL 12 (via Netanel: "שיפצל לפי החודש שנבחר"). Data fix APPLIED on prod: 27 slices (5 businesses, test business "בדיקות" left alone), one UPDATE `document_value_date = reference_date, reference_date = invoice_date`, guarded by id list + `document_value_date is null`. RETURNING showed 27 rows, paper dates match the backup. Re-ran the detection query: only "בדיקות" remains. Monthly summary trigger refreshes both old and new month on UPDATE (checked its code). Backup of the old values: `C:/tmp/amazpen-backups/2026-11-28-split-dates-before.csv` (outside the repo). Not checked in the UI: the reports page per month.
 - Next: separate change, old bugs from round-2/round-3 JSON (still in temp, paths above), reproduce each first; plus intake/expense/route.ts:142,172 same collapse.
+- 28.11 reply to David SENT (by Netanel): 12 bills fixed, paper date kept, months' totals changed (re-run reports/bonus), חשמל הסולל 2 moved to 12/25+01/26.
+- Open bugs (pre_existing, from round-2/3 JSON; none reproduced yet). Order agreed: 1+2 first, then 3+5.
+  1. OCRForm.tsx ~443 / ocr/page.tsx ~803: switch fixed supplier A->B keeps A's ticked placeholder; approve writes B's bill onto A's placeholder (no supplier_id in update), B gets no invoice, payment for B links to A.
+  2. expenses/page.tsx ~2643/2653/2464: same overwrite in /expenses (scan re-matches supplier after a month was picked; or edit-popup pick leaks into the next add). Before fixing: query prod for placeholders already carrying another supplier's bill.
+  3. ocr/page.tsx ~838: split approve, one slice fails, still "המסמך נקלט בהצלחה" and doc leaves queue.
+  4. expenses/page.tsx ~7250: edit popup fixed-month pick does nothing on save.
+  5. api/intake/expense/route.ts:142,172: same month collapse as today's fix.
+  6. payments/page.tsx ~2298: שוטף 30 January invoice due 31.03 instead of end of Feb (verified by running a copy). Ask David the rule first.
+  7. ocr-business/page.tsx ~609: does not set payment_verified_at like /ocr.
+  8. accounting-review ~66: old single-month /expenses links (before 28.11) show paper date vs placeholder date inconsistently; today's data fix did not cover them (it only matched multi-row bills).
+  9. expenses/page.tsx ~3716: reopen right after save can write the old invoice_date back. Rare.
+  (Parked: browser time zone west of UTC shifts dates by a day; not relevant in Israel.)
+- David's own 27.11 manual fix (the Aug-Nov bill) lost its paper date; due date now counts from the slice month. Ask him only if it matters.
