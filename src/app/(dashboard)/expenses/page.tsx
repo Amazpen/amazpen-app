@@ -1,6 +1,6 @@
 "use client";
 
-import { fixedSliceDateFields, manualLinkPaperDate } from "@/lib/fixedExpenseSliceDates";
+import { fixedSliceDateFields, manualLinkPaperDate, FIXED_LINK_MISMATCH_MESSAGE } from "@/lib/fixedExpenseSliceDates";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -336,6 +336,10 @@ function ExpensesPageInner() {
   // Fixed expense linking - when supplier is_fixed_expense, show open invoices to link
   const [fixedOpenInvoices, setFixedOpenInvoices] = useState<{ id: string; invoice_date: string; subtotal: number; total_amount: number; month: string }[]>([]);
   const [linkToFixedInvoiceId, setLinkToFixedInvoiceId] = useState<string | null>(null); // null = create new
+  // The scan callback below is memoised without selectedSupplier, so it reads
+  // the current supplier from here to tell whether the scan changed it.
+  const selectedSupplierRef = useRef("");
+  useEffect(() => { selectedSupplierRef.current = selectedSupplier; }, [selectedSupplier]);
   const [showFixedInvoices, setShowFixedInvoices] = useState(false);
 
   // Unlinked payments — payments to this supplier that aren't yet tied to any
@@ -2455,6 +2459,13 @@ function ExpensesPageInner() {
           }
         }
         if (data.matched_supplier_id) {
+          if (data.matched_supplier_id !== selectedSupplierRef.current) {
+            // A fixed month picked for the previous supplier must not stay
+            // linked: saving would write this bill onto that supplier's month.
+            setFixedOpenInvoices([]);
+            setLinkToFixedInvoiceId(null);
+            setShowFixedInvoices(false);
+          }
           setSelectedSupplier(data.matched_supplier_id);
           // Auto-set expense type from supplier
           const matchedSup = suppliers.find(s => s.id === data.matched_supplier_id);
@@ -2647,10 +2658,15 @@ function ExpensesPageInner() {
             clarification_reason: needsClarification ? clarificationReason : null,
           })
           .eq("id", linkToFixedInvoiceId)
+          // Only the chosen supplier's own placeholder in this business.
+          .eq("supplier_id", selectedSupplier)
+          .eq("business_id", selectedBusinesses[0])
+          .is("deleted_at", null)
           .select()
-          .single();
+          .maybeSingle();
 
         if (updateError) throw updateError;
+        if (!updatedInvoice) throw new Error(FIXED_LINK_MISMATCH_MESSAGE);
 
         // Use updatedInvoice as newInvoice for downstream logic (attachments, payments)
         const newInvoice = updatedInvoice;
@@ -3805,6 +3821,10 @@ function ExpensesPageInner() {
     }
     setShowEditPopup(false);
     setEditingInvoice(null);
+    // A fixed month picked in the edit popup must not leak into the next add.
+    setFixedOpenInvoices([]);
+    setLinkToFixedInvoiceId(null);
+    setShowFixedInvoices(false);
     // Reset form
     const today = toLocalDateStr(new Date());
     setExpenseDate(today);

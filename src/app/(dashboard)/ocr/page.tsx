@@ -29,7 +29,7 @@ import { uploadFile } from '@/lib/uploadFile';
 import { useToast } from "@/components/ui/toast";
 import ScannedDocumentsButton from '@/components/ocr/ScannedDocumentsButton';
 import { applyPartialPaymentAllocation } from '@/lib/payments/applyPartialPaymentAllocation';
-import { fixedSliceDateFields, resolveDocumentValueDate } from '@/lib/fixedExpenseSliceDates';
+import { fixedSliceDateFields, resolveDocumentValueDate, FIXED_LINK_MISMATCH_MESSAGE } from '@/lib/fixedExpenseSliceDates';
 
 interface Business {
   id: string;
@@ -801,10 +801,15 @@ export default function OCRPage() {
                 payment_verified_at: new Date().toISOString(),
               })
               .eq('id', formData.link_to_fixed_invoice_id)
+              // Only the chosen supplier's own placeholder: a month left
+              // ticked from a previous supplier matches nothing here.
+              .eq('supplier_id', formData.supplier_id)
+              .eq('business_id', formData.business_id)
+              .is('deleted_at', null)
               .select()
-              .single();
+              .maybeSingle();
             newInvoice = data;
-            invoiceError = error;
+            invoiceError = error ?? (data ? null : new Error(FIXED_LINK_MISMATCH_MESSAGE));
 
             // Mirror the update onto each extra placeholder. We don't fail
             // the whole save if one extra fails — we surface the error and
@@ -813,7 +818,9 @@ export default function OCRPage() {
             // per-month pick, else the placeholder's invoice_date), so each
             // slice is counted in its own month in every report. The paper
             // date goes to document_value_date.
-            if (!error && extras.length > 0) {
+            // Extras only once the primary month really landed: a 0-row primary
+            // is not an error from maybeSingle(), only invoiceError carries it.
+            if (!invoiceError && extras.length > 0) {
               for (const extra of extraSlices) {
                 const exTotal = extra.total;
                 const exVat = extra.vat;
@@ -831,10 +838,17 @@ export default function OCRPage() {
                   attachment_url: ocrImageUrl,
                   payment_verified_at: new Date().toISOString(),
                 };
-                const { error: exError } = await supabase
+                const { data: exRows, error: exError } = await supabase
                   .from('invoices')
                   .update(update)
-                  .eq('id', extra.invoice_id);
+                  .eq('id', extra.invoice_id)
+                  .eq('supplier_id', formData.supplier_id)
+                  .eq('business_id', formData.business_id)
+                  .is('deleted_at', null)
+                  .select('id');
+                if (!exError && (!exRows || exRows.length === 0)) {
+                  console.error('[OCR Approve] extra fixed-invoice matched no row (other supplier, business or deleted):', extra.invoice_id);
+                }
                 if (exError) {
                   console.error('[OCR Approve] extra fixed-invoice update failed:', extra.invoice_id, exError);
                 }
@@ -1385,7 +1399,11 @@ export default function OCRPage() {
 
       } catch (error) {
         console.error('Error saving document:', error);
-        alert('שגיאה בשמירת המסמך - הנתונים לא נשמרו. נסה שוב.');
+        alert(
+          error instanceof Error && error.message === FIXED_LINK_MISMATCH_MESSAGE
+            ? FIXED_LINK_MISMATCH_MESSAGE
+            : 'שגיאה בשמירת המסמך - הנתונים לא נשמרו. נסה שוב.'
+        );
       } finally {
         setIsLoading(false);
       }

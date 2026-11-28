@@ -12,6 +12,15 @@
 //
 // Pure string logic (YYYY-MM-DD), no Date objects, so it is timezone-safe.
 
+/**
+ * Shown when a save tries to fill a fixed-expense placeholder that is not the
+ * chosen supplier's (or business's). The update is filtered by supplier_id and
+ * business_id, so it matches no row instead of overwriting another supplier's
+ * month (prod case 18.10.2026: a Wolt bill landed on another supplier's month).
+ */
+export const FIXED_LINK_MISMATCH_MESSAGE =
+  'החודש הקבוע שנבחר שייך לספק אחר או לעסק אחר, או שכבר נמחק. בחר/י שוב את החודש';
+
 /** First 10 chars of a date/timestamp string, or null when empty. */
 export function toDateOnly(value: string | null | undefined): string | null {
   if (!value) return null;

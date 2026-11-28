@@ -414,6 +414,13 @@ export default function OCRForm({
   const [fixedOpenInvoices, setFixedOpenInvoices] = useState<{ id: string; invoice_date: string; subtotal: number; total_amount: number; month: string }[]>([]);
   const [linkToFixedInvoiceId, setLinkToFixedInvoiceId] = useState<string | null>(null); // null = create new
   const [additionalFixedInvoiceIds, setAdditionalFixedInvoiceIds] = useState<string[]>([]);
+  // Latest picks, read by the async open-months fetch when it prunes.
+  const linkToFixedInvoiceIdRef = useRef<string | null>(null);
+  const additionalFixedInvoiceIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    linkToFixedInvoiceIdRef.current = linkToFixedInvoiceId;
+    additionalFixedInvoiceIdsRef.current = additionalFixedInvoiceIds;
+  }, [linkToFixedInvoiceId, additionalFixedInvoiceIds]);
   const [fixedInvoiceAllocations, setFixedInvoiceAllocations] = useState<Record<string, string>>({});
   // Per-month reference-date override (YYYY-MM-DD). Defaults to each
   // placeholder invoice's existing invoice_date so the legacy flow is
@@ -437,8 +444,26 @@ export default function OCRForm({
   // the /payments side. Empty array = don't link to an existing payment.
   const [linkToUnlinkedPaymentIds, setLinkToUnlinkedPaymentIds] = useState<string[]>([]);
 
+  // Which supplier+business the ticked months belong to. A different supplier
+  // or business clears them, so approve can never write the new supplier's
+  // bill onto the previous supplier's placeholder. A refresh of the suppliers
+  // list alone keeps the user's picks.
+  const fixedLinkKeyRef = useRef<string | null>(null);
+
   // Fetch open fixed-expense invoices whenever the user picks a fixed-expense supplier
   useEffect(() => {
+    const fixedLinkKey = `${selectedBusinessId ?? ''}|${supplierId ?? ''}`;
+    if (fixedLinkKeyRef.current !== null && fixedLinkKeyRef.current !== fixedLinkKey) {
+      setLinkToFixedInvoiceId(null);
+      setAdditionalFixedInvoiceIds([]);
+      setFixedInvoiceAllocations({});
+      setFixedInvoiceDates({});
+      // Hide the previous supplier's months at once, so none of them can be
+      // clicked before the new supplier's list arrives.
+      setFixedOpenInvoices([]);
+      setShowFixedInvoices(false);
+    }
+    fixedLinkKeyRef.current = fixedLinkKey;
     const sel = suppliers.find(s => s.id === supplierId);
     if (!supplierId || !selectedBusinessId || !sel?.is_fixed_expense) {
       setFixedOpenInvoices([]);
@@ -456,7 +481,7 @@ export default function OCRForm({
       // are actually "open for linking" — a fixed-expense row that already has
       // both a reference number and a scanned document is fully filled and
       // shouldn't appear in the linking list.
-      const { data: openInvs } = await supabase
+      const { data: openInvs, error: openInvsError } = await supabase
         .from('invoices')
         .select('id, invoice_date, subtotal, total_amount, invoice_number, attachment_url')
         .eq('business_id', selectedBusinessId)
@@ -467,6 +492,12 @@ export default function OCRForm({
         .order('invoice_date', { ascending: false });
 
       if (cancelled) return;
+      // A failed refetch is not "no open months": keep the list and the picks
+      // as they are rather than silently turning a link into a new invoice.
+      if (openInvsError) {
+        console.error('[OCRForm] open fixed invoices fetch failed:', openInvsError);
+        return;
+      }
       // Belt-and-suspenders: also filter empty strings, since PostgREST's
       // `.is.null` only matches NULL, not ''.
       const placeholders = (openInvs || []).filter(inv => {
@@ -488,9 +519,26 @@ export default function OCRForm({
         });
         setFixedOpenInvoices(mapped);
         setShowFixedInvoices(true);
+        // Keep only picks that are this supplier's open months. Same rule as
+        // un-ticking the primary by hand: the first surviving extra becomes
+        // the primary, so there is never an extra without a primary.
+        const openIds = new Set(mapped.map(m => m.id));
+        const survivors = [linkToFixedInvoiceIdRef.current, ...additionalFixedInvoiceIdsRef.current]
+          .filter((id): id is string => !!id && openIds.has(id));
+        const keep = new Set(survivors);
+        setLinkToFixedInvoiceId(survivors[0] ?? null);
+        setAdditionalFixedInvoiceIds(survivors.slice(1));
+        const pruneMap = <T,>(prev: Record<string, T>) =>
+          Object.fromEntries(Object.entries(prev).filter(([id]) => keep.has(id)));
+        setFixedInvoiceAllocations(pruneMap);
+        setFixedInvoiceDates(pruneMap);
       } else {
         setFixedOpenInvoices([]);
         setShowFixedInvoices(false);
+        setLinkToFixedInvoiceId(null);
+        setAdditionalFixedInvoiceIds([]);
+        setFixedInvoiceAllocations({});
+        setFixedInvoiceDates({});
       }
     })();
     return () => { cancelled = true; };
