@@ -196,11 +196,32 @@ export default function AdminGoalsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Runs once on mount. selectedBusinessId/setSelectedBusinessId are persisted initial values used for default selection only.
   }, []);
 
+  // Every load gets a number. A reply from an older load (the admin switched
+  // business or month meanwhile) is dropped, so goal B never sits next to
+  // goal A's income rows.
+  const loadSeqRef = useRef(0);
+  // True when the last load failed: the page may show blanks that are not
+  // the real targets, so saving is blocked until a reload succeeds.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // The selection on screen now. A reload started by an older save or
+  // "create month" captured the old selection; it must not run once the
+  // admin has moved on, or it would show the old month under the new label.
+  const selectionRef = useRef({ businessId: selectedBusinessId, year: selectedYear, month: selectedMonth });
+  useEffect(() => {
+    selectionRef.current = { businessId: selectedBusinessId, year: selectedYear, month: selectedMonth };
+  }, [selectedBusinessId, selectedYear, selectedMonth]);
+
   // Load data when business/month/year changes
   const loadData = useCallback(async (silent = false) => {
     if (!selectedBusinessId || !selectedYear || !selectedMonth) return;
+    const cur = selectionRef.current;
+    if (cur.businessId !== selectedBusinessId || cur.year !== selectedYear || cur.month !== selectedMonth) return;
+
+    const seq = ++loadSeqRef.current;
+    const isStale = () => seq !== loadSeqRef.current;
 
     if (!silent) setIsLoading(true);
+    setLoadFailed(false);
     const supabase = createClient();
 
     try {
@@ -212,6 +233,7 @@ export default function AdminGoalsPage() {
         .eq("is_active", true)
         .is("deleted_at", null)
         .order("display_order");
+      if (isStale()) return;
 
       setIncomeSources(sourcesData || []);
 
@@ -224,11 +246,12 @@ export default function AdminGoalsPage() {
         .eq("is_active", true)
         .is("deleted_at", null)
         .order("name");
+      if (isStale()) return;
 
       setSuppliers(suppliersData || []);
 
       // Check if goal exists for this month
-      const { data: goalData } = await supabase
+      const { data: goalData, error: goalLoadError } = await supabase
         .from("goals")
         .select("*")
         .eq("business_id", selectedBusinessId)
@@ -236,16 +259,24 @@ export default function AdminGoalsPage() {
         .eq("month", selectedMonth)
         .is("deleted_at", null)
         .maybeSingle();
+      if (isStale()) return;
+      // A failed read is not "no goal this month": throw instead of showing
+      // the empty "open month" state.
+      if (goalLoadError) throw goalLoadError;
 
       if (goalData) {
-        setGoal(goalData);
-
         // Load income source goals
-        const { data: incomeGoalsData } = await supabase
+        const { data: incomeGoalsData, error: incomeGoalsError } = await supabase
           .from("income_source_goals")
           .select("*, income_sources(name)")
           .eq("goal_id", goalData.id);
+        if (isStale()) return;
+        // Empty fields after a failed read look like "no targets set" and a
+        // save would overwrite the real ones.
+        if (incomeGoalsError) throw incomeGoalsError;
 
+        // Set the goal and its income rows together, never one without the other.
+        setGoal(goalData);
         const mappedIncomeGoals = (incomeGoalsData || []).map((ig: Record<string, unknown>) => ({
           id: ig.id as string,
           goal_id: ig.goal_id as string,
@@ -265,6 +296,7 @@ export default function AdminGoalsPage() {
         .select("*, suppliers(name, expense_type)")
         .eq("business_id", selectedBusinessId)
         .eq("year", selectedYear);
+      if (isStale()) return;
 
       const mappedBudgets = (budgetsData || []).map((b: Record<string, unknown>) => ({
         id: b.id as string,
@@ -289,6 +321,7 @@ export default function AdminGoalsPage() {
         .is("deleted_at", null)
         .order("display_order")
         .order("name");
+      if (isStale()) return;
 
       setManagedProducts((productsData || []).map(p => ({
         id: p.id,
@@ -299,11 +332,22 @@ export default function AdminGoalsPage() {
       })));
 
     } catch (error) {
+      if (isStale()) return;
       console.error("Error loading data:", error);
+      setLoadFailed(true);
+      // Clear the screen: the previous selection's targets must not stay
+      // under the new month's label (and must not be saved or emailed).
+      setGoal(null);
+      setIncomeSourceGoals([]);
+      setSupplierBudgets([]);
+      setManagedProducts([]);
+      showToast("שגיאה בטעינת היעדים - יש לרענן את הדף לפני שמירה", "error");
     } finally {
-      if (!silent) setIsLoading(false);
+      // Only the newest load ends the spinner. Always clear it (even for a
+      // silent load), since an older non-silent load that was dropped never will.
+      if (!isStale()) setIsLoading(false);
     }
-  }, [selectedBusinessId, selectedYear, selectedMonth]);
+  }, [selectedBusinessId, selectedYear, selectedMonth, showToast]);
 
   useEffect(() => {
     loadData();
@@ -345,6 +389,11 @@ export default function AdminGoalsPage() {
   // Initialize goals and budgets for a new month
   const initializeMonth = async () => {
     if (!selectedBusinessId) return;
+    // After a failed load "no goal" is not known: creating could duplicate it.
+    if (loadFailed || isLoading) {
+      showToast(loadFailed ? "הנתונים לא נטענו עד הסוף - יש לרענן את הדף" : "הנתונים עדיין נטענים", "error");
+      return;
+    }
 
     setIsInitializing(true);
     const supabase = createClient();
@@ -688,6 +737,10 @@ export default function AdminGoalsPage() {
 
   const saveAll = async () => {
     if (!goal) return;
+    if (loadFailed || isLoading) {
+      showToast(loadFailed ? "הנתונים לא נטענו עד הסוף - יש לרענן את הדף לפני שמירה" : "הנתונים עדיין נטענים", "error");
+      return;
+    }
 
     setIsSaving(true);
     try {
@@ -1063,7 +1116,7 @@ export default function AdminGoalsPage() {
         <Button
           variant="outline"
           onClick={() => setSendDialogOpen(true)}
-          disabled={!selectedBusinessId || !goal || isLoading}
+          disabled={!selectedBusinessId || !goal || isLoading || loadFailed}
           title={!selectedBusinessId ? "בחר עסק" : !goal ? "אין יעדים לחודש זה" : ""}
           className="border-[#4956D4] text-[#4956D4] hover:bg-[#4956D4]/10 px-4 py-2 rounded-lg disabled:opacity-50"
         >

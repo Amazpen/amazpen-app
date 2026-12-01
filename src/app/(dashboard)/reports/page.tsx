@@ -1065,8 +1065,10 @@ export default function ReportsPage() {
                 hasUnapproved: suppliersWithUnapproved.has(supplierId),
                 suppliers: [],
               };
-            }).filter(s => parseFloat(s.actual.replace(/[₪K,]/g, "")) > 0 || parseFloat(s.target.replace(/[₪K,]/g, "")) > 0)
-              .sort((a, b) => parseFloat(b.actual.replace(/[₪K,]/g, "")) - parseFloat(a.actual.replace(/[₪K,]/g, "")));
+            // Filter and sort on the raw numbers. The formatted text dropped minus
+            // suppliers (a month-end stock value, David 1.12) and sorted "78.8K" as 78.8.
+            }).filter(s => s.actualRaw !== 0 || s.targetRaw > 0)
+              .sort((a, b) => b.actualRaw - a.actualRaw);
           } else {
             const isLaborCostCategory = laborCostNames.has(parent.name);
             // Collect suppliers assigned directly to the parent (not to any child)
@@ -1100,7 +1102,7 @@ export default function ReportsPage() {
                   const sTarget = supplierBudgets.get(supplierId) || 0;
                   const sDiff = sTarget - sActual;
                   const sRemaining = sTarget > 0 ? ((sTarget - sActual) / sTarget) * 100 : 0;
-                  if (sActual > 0 || sTarget > 0) {
+                  if (sActual !== 0 || sTarget > 0) { // keep minus suppliers (closing stock value)
                     childSuppliers.push({
                       name: supplierNames.get(supplierId) || "ספק לא ידוע",
                       target: formatCurrency(sTarget),
@@ -1128,7 +1130,7 @@ export default function ReportsPage() {
                   parentSuppliersAssigned.add(supplierId);
                   const sActual = supplierActuals.get(supplierId) || 0;
                   const sTarget = supplierBudgets.get(supplierId) || 0;
-                  if (sActual > 0 || sTarget > 0) {
+                  if (sActual !== 0 || sTarget > 0) { // keep minus suppliers (closing stock value)
                     const sDiff = sTarget - sActual;
                     const sRemaining = sTarget > 0 ? ((sTarget - sActual) / sTarget) * 100 : 0;
                     childSuppliers.push({
@@ -1167,7 +1169,7 @@ export default function ReportsPage() {
                 targetRaw: target,
                 suppliers: childSuppliers,
               };
-            }).filter(sub => sub.actualRaw > 0 || sub.targetRaw > 0);
+            }).filter(sub => sub.actualRaw !== 0 || sub.targetRaw > 0);
           }
 
           // Sum up for parent
