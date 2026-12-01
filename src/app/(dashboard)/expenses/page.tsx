@@ -1688,8 +1688,12 @@ function ExpensesPageInner() {
           const pctDenominator = salesBeforeVat;
 
           // Transform supplier data for chart/purchases tab
+          // Keep negative totals (e.g. a month-end stock-value supplier entered as a
+          // minus, David 30.11): dropping them overstated the total. Float leftovers
+          // near zero are still dropped. The donut
+          // still draws only positive slices (rechartsExpenseData).
           const expensesSummary: ExpenseSummary[] = Array.from(supplierTotals.entries())
-            .filter(([, data]) => data.total > 0)
+            .filter(([, data]) => Math.abs(data.total) >= 0.005)
             .map(([id, data]) => ({
               id,
               name: data.name,
@@ -1702,7 +1706,7 @@ function ExpensesPageInner() {
 
           // Transform category data for expenses tab with suppliers for drill-down
           const categorySummary: ExpenseCategorySummary[] = Array.from(categoryTotals.entries())
-            .filter(([, data]) => data.total > 0)
+            .filter(([, data]) => Math.abs(data.total) >= 0.005)
             .map(([id, data]) => ({
               id,
               category: data.name,
@@ -2114,11 +2118,15 @@ function ExpensesPageInner() {
 
   // Recharts data with colors
   const rechartsExpenseData = useMemo(() => {
-    return chartDataSource.map((item, index) => ({
-      ...item,
-      displayName: (item as { name?: string }).name || (item as { category?: string }).category || "",
-      fill: chartColors[index % chartColors.length],
-    }));
+    // A pie cannot draw a negative slice. Negatives sort last, so dropping them
+    // keeps every positive slice's index (and colour) equal to its table row.
+    return chartDataSource
+      .map((item, index) => ({
+        ...item,
+        displayName: (item as { name?: string }).name || (item as { category?: string }).category || "",
+        fill: chartColors[index % chartColors.length],
+      }))
+      .filter((item) => item.amount > 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- chartColors is a static array defined outside the memo; it never changes.
   }, [chartDataSource]);
 
@@ -4821,7 +4829,7 @@ function ExpensesPageInner() {
       <div className="bg-[#0F1535] rounded-[20px] pb-[10px] mt-[10px]">
         {/* Donut Chart Area */}
         <div id="onboarding-expenses-chart" className="relative h-[350px] flex items-center justify-center mt-[17px]">
-          {chartDataSource.length === 0 ? (
+          {rechartsExpenseData.length === 0 ? (
             /* Empty State - No Data */
             <div className="flex flex-col items-center justify-center gap-[15px]">
               <svg width="280" height="280" viewBox="0 0 100 100" className="text-white/20">
@@ -4903,7 +4911,7 @@ function ExpensesPageInner() {
                     <div className="flex items-center gap-[5px] flex-1">
                       <span
                         className="w-[12px] h-[12px] rounded-full flex-shrink-0"
-                        style={{ backgroundColor: chartColors[index % chartColors.length] }}
+                        style={{ backgroundColor: item.amount > 0 ? chartColors[index % chartColors.length] : "transparent" }}
                       />
                       <span className="text-[16px] text-right flex-1">
                         {(item as { name?: string }).name || (item as { category?: string }).category || ""}
@@ -4936,7 +4944,7 @@ function ExpensesPageInner() {
                       <div className="flex items-center gap-[5px] flex-1">
                         <span
                           className="w-[12px] h-[12px] rounded-full flex-shrink-0"
-                          style={{ backgroundColor: chartColors[index % chartColors.length] }}
+                          style={{ backgroundColor: cat.amount > 0 ? chartColors[index % chartColors.length] : "transparent" }}
                         />
                         <svg
                           width="18"
@@ -4972,7 +4980,7 @@ function ExpensesPageInner() {
                               {chartIdx >= 0 && (
                                 <span
                                   className="w-[10px] h-[10px] rounded-full flex-shrink-0"
-                                  style={{ backgroundColor: chartColors[chartIdx % chartColors.length] }}
+                                  style={{ backgroundColor: supplier.amount > 0 ? chartColors[chartIdx % chartColors.length] : "transparent" }}
                                 />
                               )}
                               <span className={`text-[14px] flex-1 text-center ${supplier.isFixed && supplier.hasPending ? 'text-[#bc76ff]' : 'text-white/80'}`}>{supplier.name}</span>
@@ -5005,7 +5013,7 @@ function ExpensesPageInner() {
                   >
                     <span
                       className="w-[12px] h-[12px] rounded-full flex-shrink-0 mr-[8px] ml-[5px]"
-                      style={{ backgroundColor: chartColors[index % chartColors.length] }}
+                      style={{ backgroundColor: supplier.amount > 0 ? chartColors[index % chartColors.length] : "transparent" }}
                     />
                     <span className="text-[16px] flex-1 text-right">{supplier.name}</span>
                     <span className="text-[16px] flex-1 text-center ltr-num">₪{supplier.amount.toLocaleString()}</span>

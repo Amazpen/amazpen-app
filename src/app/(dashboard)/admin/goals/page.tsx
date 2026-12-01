@@ -767,17 +767,25 @@ export default function AdminGoalsPage() {
       //      not N times.
 
       // ---------- 1. Income source goals (write only) ----------
+      // A row without an id is not proof the row is missing: an aborted load
+      // leaves the list empty while (goal_id, income_source_id) already exists,
+      // and a plain insert then fails with 409 on every save (David, 30.11).
+      // Upsert on that unique pair instead.
       const incomeWrites = incomeSourceGoals.map((ig) =>
         ig.id
           ? supabase
               .from("income_source_goals")
               .update({ avg_ticket_target: ig.avg_ticket_target, updated_at: new Date().toISOString() })
               .eq("id", ig.id)
-          : supabase.from("income_source_goals").insert({
-              goal_id: goal.id,
-              income_source_id: ig.income_source_id,
-              avg_ticket_target: ig.avg_ticket_target,
-            }),
+          : supabase.from("income_source_goals").upsert(
+              {
+                goal_id: goal.id,
+                income_source_id: ig.income_source_id,
+                avg_ticket_target: ig.avg_ticket_target,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: "goal_id,income_source_id" },
+            ),
       );
 
       // ---------- 2. Supplier budgets ----------
