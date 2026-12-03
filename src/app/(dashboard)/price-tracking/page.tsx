@@ -2,11 +2,31 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import Image from 'next/image';
+import { createPortal } from 'react-dom';
+import { FileText, X } from 'lucide-react';
 import { useDashboard } from '../layout';
 import { createClient } from '@/lib/supabase/client';
 import { useMultiTableRealtime } from '@/hooks/useRealtimeSubscription';
 import type { PriceAlert, SupplierItem, SupplierItemPrice } from '@/types/price-tracking';
 import SupplierSearchSelect from '@/components/ui/SupplierSearchSelect';
+
+// Same parsing rules as the expenses page: a single URL or a JSON array of URLs
+function parseAttachmentUrls(raw: string | null): string[] {
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try { return JSON.parse(raw).filter((u: unknown) => typeof u === 'string' && u); } catch { return []; }
+  }
+  return [raw];
+}
+
+function isPdfUrl(url: string): boolean {
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith('.pdf');
+  } catch {
+    return url.toLowerCase().includes('.pdf');
+  }
+}
 
 interface Supplier {
   id: string;
@@ -31,6 +51,10 @@ export default function PriceTrackingPage() {
   // useEffect + setState that the linter (correctly) flags as cascading.
   const isCheckingAuth = isProfileLoading;
 
+  // Invoice attachments of the open product's price points (invoice_id -> urls)
+  const [invoiceAttachments, setInvoiceAttachments] = useState<Record<string, string[]>>({});
+  const [viewerUrls, setViewerUrls] = useState<string[]>([]);
+  const [viewerIndex, setViewerIndex] = useState(0);
   // Per-alert price history modal
   const [historyModalAlert, setHistoryModalAlert] = useState<PriceAlert | null>(null);
   const [historyModalRows, setHistoryModalRows] = useState<SupplierItemPrice[]>([]);
@@ -330,6 +354,32 @@ export default function PriceTrackingPage() {
     };
     fetchHistory();
   }, [selectedItemId]);
+
+  // Fetch invoice attachments for the open product's price points only
+  useEffect(() => {
+    const ids = Array.from(new Set(priceHistory.map(ph => ph.invoice_id).filter((v): v is string => !!v)));
+    if (ids.length === 0) {
+      requestAnimationFrame(() => setInvoiceAttachments({}));
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from('invoices')
+        .select('id, attachment_url')
+        .in('id', ids)
+        .is('deleted_at', null);
+      if (cancelled) return;
+      const map: Record<string, string[]> = {};
+      for (const inv of (data || []) as { id: string; attachment_url: string | null }[]) {
+        const urls = parseAttachmentUrls(inv.attachment_url);
+        if (urls.length > 0) map[inv.id] = urls;
+      }
+      setInvoiceAttachments(map);
+    })();
+    return () => { cancelled = true; };
+  }, [priceHistory]);
 
   // Mark alert as read/dismissed
   const updateAlertStatus = async (alertId: string, status: 'read' | 'dismissed') => {
@@ -907,6 +957,33 @@ export default function PriceTrackingPage() {
                                 </span>
                               ))}
                             </div>
+                            {/* Invoice row - only when some price point has an invoice file */}
+                            {historyColumns.some(ph => ph.invoice_id && invoiceAttachments[ph.invoice_id]) && (
+                              <div
+                                className="grid items-center border-b border-[#4C526B]/40"
+                                style={{ gridTemplateColumns: `100px repeat(${historyColumns.length}, 80px)` }}
+                              >
+                                <span className="py-1 px-2 text-white/40 text-[11px]">חשבונית</span>
+                                {historyColumns.map((ph) => {
+                                  const urls = ph.invoice_id ? invoiceAttachments[ph.invoice_id] : undefined;
+                                  return (
+                                    <span key={ph.id} className="py-1 px-1 flex justify-center">
+                                      {urls && (
+                                        <button
+                                          type="button"
+                                          aria-label="הצג חשבונית"
+                                          title="הצג חשבונית"
+                                          onClick={() => { setViewerUrls(urls); setViewerIndex(0); }}
+                                          className="w-[24px] h-[24px] flex items-center justify-center rounded-[5px] bg-white/5 hover:bg-white/15 text-white/70 hover:text-white transition"
+                                        >
+                                          <FileText size={14} />
+                                        </button>
+                                      )}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                             {/* Change % row */}
                             <div
                               className="grid items-center text-[11px]"
@@ -941,6 +1018,70 @@ export default function PriceTrackingPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Invoice viewer - above the history modals */}
+      {viewerUrls.length > 0 && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/80 pointer-events-auto"
+          onClick={() => setViewerUrls([])}
+          onPointerDown={(e) => e.stopPropagation()}
+          dir="rtl"
+        >
+          <button
+            type="button"
+            aria-label="סגור"
+            onClick={(e) => { e.stopPropagation(); setViewerUrls([]); }}
+            className="absolute top-[16px] right-[16px] z-[20] w-[40px] h-[40px] flex items-center justify-center rounded-full bg-black/60 hover:bg-black/80 transition-colors pointer-events-auto"
+          >
+            <X size={24} className="text-white" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); window.open(viewerUrls[viewerIndex], '_blank'); }}
+            className="absolute top-[16px] left-[16px] z-[20] px-[12px] py-[8px] rounded-full bg-black/60 hover:bg-black/80 transition-colors text-white text-[13px] pointer-events-auto"
+          >
+            פתח בכרטיסייה חדשה
+          </button>
+          {viewerUrls.length > 1 && (
+            <div className="absolute bottom-[20px] left-1/2 -translate-x-1/2 z-[20] flex items-center gap-[8px] pointer-events-auto" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setViewerIndex(i => (i + 1) % viewerUrls.length)}
+                className="px-[12px] py-[6px] rounded-full bg-black/60 hover:bg-black/80 text-white text-[13px]"
+              >
+                הקודם
+              </button>
+              <span className="px-[14px] py-[6px] rounded-full bg-black/60 text-white text-[13px] ltr-num">{viewerIndex + 1} / {viewerUrls.length}</span>
+              <button
+                type="button"
+                onClick={() => setViewerIndex(i => (i - 1 + viewerUrls.length) % viewerUrls.length)}
+                className="px-[12px] py-[6px] rounded-full bg-black/60 hover:bg-black/80 text-white text-[13px]"
+              >
+                הבא
+              </button>
+            </div>
+          )}
+          <div className="max-w-[90vw] max-h-[90vh] flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+            {isPdfUrl(viewerUrls[viewerIndex]) ? (
+              <iframe
+                src={viewerUrls[viewerIndex]}
+                className="w-[90vw] h-[90vh] rounded-[12px] border border-white/20"
+                title="תצוגת חשבונית"
+              />
+            ) : (
+              <Image
+                src={viewerUrls[viewerIndex]}
+                alt="תצוגת חשבונית"
+                className="max-w-[90vw] max-h-[90vh] object-contain rounded-[12px]"
+                width={800}
+                height={600}
+                unoptimized
+              />
+            )}
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* Price history modal */}
