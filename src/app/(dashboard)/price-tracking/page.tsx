@@ -51,8 +51,8 @@ export default function PriceTrackingPage() {
   // useEffect + setState that the linter (correctly) flags as cascading.
   const isCheckingAuth = isProfileLoading;
 
-  // Invoice attachments of the open product's price points (invoice_id -> urls)
-  const [invoiceAttachments, setInvoiceAttachments] = useState<Record<string, string[]>>({});
+  // Files of the open product's price points (price point id -> urls)
+  const [pointFiles, setPointFiles] = useState<Record<string, string[]>>({});
   const [viewerUrls, setViewerUrls] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
   // Per-alert price history modal
@@ -326,10 +326,13 @@ export default function PriceTrackingPage() {
 
   // Fetch price history for selected item
   useEffect(() => {
+    // Clear the previous product's history right away, so its prices and
+    // file buttons never show under the newly selected product.
+    const resetFrame = requestAnimationFrame(() => setPriceHistory([]));
     if (!selectedItemId) {
-      requestAnimationFrame(() => setPriceHistory([]));
-      return;
+      return () => cancelAnimationFrame(resetFrame);
     }
+    let cancelled = false;
     const fetchHistory = async () => {
       const supabase = createClient();
       const { data } = await supabase
@@ -338,6 +341,8 @@ export default function PriceTrackingPage() {
         .eq('supplier_item_id', selectedItemId)
         .order('document_date', { ascending: false })
         .limit(10);
+      // A slower reply for a product that is no longer selected is dropped
+      if (cancelled) return;
       if (data) {
         setPriceHistory(data.map((p: Record<string, unknown>) => ({
           id: p.id as string,
@@ -353,33 +358,64 @@ export default function PriceTrackingPage() {
       }
     };
     fetchHistory();
+    return () => { cancelled = true; cancelAnimationFrame(resetFrame); };
   }, [selectedItemId]);
 
-  // Fetch invoice attachments for the open product's price points only
+  // Files of the open product's price points only, keyed by price point id.
+  // A point shows its invoice's files; when there is no invoice or the invoice
+  // has no file (delivery notes keep only ocr_document_id), it falls back to the
+  // scanned image of the OCR document it came from.
   useEffect(() => {
-    const ids = Array.from(new Set(priceHistory.map(ph => ph.invoice_id).filter((v): v is string => !!v)));
-    if (ids.length === 0) {
-      requestAnimationFrame(() => setInvoiceAttachments({}));
-      return;
+    const invoiceIds = Array.from(new Set(priceHistory.map(ph => ph.invoice_id).filter((v): v is string => !!v)));
+    const ocrIds = Array.from(new Set(priceHistory.map(ph => ph.ocr_document_id).filter((v): v is string => !!v)));
+    if (invoiceIds.length === 0 && ocrIds.length === 0) {
+      const frame = requestAnimationFrame(() => setPointFiles({}));
+      return () => cancelAnimationFrame(frame);
     }
     let cancelled = false;
     (async () => {
       const supabase = createClient();
-      const { data } = await supabase
-        .from('invoices')
-        .select('id, attachment_url')
-        .in('id', ids)
-        .is('deleted_at', null);
+      const [invRes, ocrRes] = await Promise.all([
+        invoiceIds.length
+          ? supabase.from('invoices').select('id, attachment_url').in('id', invoiceIds).is('deleted_at', null)
+          : Promise.resolve({ data: [], error: null }),
+        ocrIds.length
+          ? supabase.from('ocr_documents').select('id, image_url').in('id', ocrIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
       if (cancelled) return;
-      const map: Record<string, string[]> = {};
-      for (const inv of (data || []) as { id: string; attachment_url: string | null }[]) {
+      if (invRes.error) console.error('[price-tracking] invoice files fetch failed:', invRes.error);
+      if (ocrRes.error) console.error('[price-tracking] OCR document files fetch failed:', ocrRes.error);
+      const invoiceFiles: Record<string, string[]> = {};
+      for (const inv of (invRes.data || []) as { id: string; attachment_url: string | null }[]) {
         const urls = parseAttachmentUrls(inv.attachment_url);
-        if (urls.length > 0) map[inv.id] = urls;
+        if (urls.length > 0) invoiceFiles[inv.id] = urls;
       }
-      setInvoiceAttachments(map);
+      const ocrFiles: Record<string, string[]> = {};
+      for (const doc of (ocrRes.data || []) as { id: string; image_url: string | null }[]) {
+        if (doc.image_url) ocrFiles[doc.id] = [doc.image_url];
+      }
+      const map: Record<string, string[]> = {};
+      for (const ph of priceHistory) {
+        const urls = (ph.invoice_id && invoiceFiles[ph.invoice_id])
+          || (ph.ocr_document_id && ocrFiles[ph.ocr_document_id])
+          || undefined;
+        if (urls) map[ph.id] = urls;
+      }
+      setPointFiles(map);
     })();
     return () => { cancelled = true; };
   }, [priceHistory]);
+
+  // Escape closes the invoice viewer
+  useEffect(() => {
+    if (viewerUrls.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); setViewerUrls([]); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [viewerUrls.length]);
 
   // Mark alert as read/dismissed
   const updateAlertStatus = async (alertId: string, status: 'read' | 'dismissed') => {
@@ -958,14 +994,14 @@ export default function PriceTrackingPage() {
                               ))}
                             </div>
                             {/* Invoice row - only when some price point has an invoice file */}
-                            {historyColumns.some(ph => ph.invoice_id && invoiceAttachments[ph.invoice_id]) && (
+                            {historyColumns.some(ph => pointFiles[ph.id]) && (
                               <div
                                 className="grid items-center border-b border-[#4C526B]/40"
                                 style={{ gridTemplateColumns: `100px repeat(${historyColumns.length}, 80px)` }}
                               >
                                 <span className="py-1 px-2 text-white/40 text-[11px]">חשבונית</span>
                                 {historyColumns.map((ph) => {
-                                  const urls = ph.invoice_id ? invoiceAttachments[ph.invoice_id] : undefined;
+                                  const urls = pointFiles[ph.id];
                                   return (
                                     <span key={ph.id} className="py-1 px-1 flex justify-center">
                                       {urls && (
@@ -1038,7 +1074,7 @@ export default function PriceTrackingPage() {
           </button>
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); window.open(viewerUrls[viewerIndex], '_blank'); }}
+            onClick={(e) => { e.stopPropagation(); window.open(viewerUrls[viewerIndex], '_blank', 'noopener,noreferrer'); }}
             className="absolute top-[16px] left-[16px] z-[20] px-[12px] py-[8px] rounded-full bg-black/60 hover:bg-black/80 transition-colors text-white text-[13px] pointer-events-auto"
           >
             פתח בכרטיסייה חדשה
