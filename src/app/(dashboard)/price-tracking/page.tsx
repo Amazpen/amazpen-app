@@ -1047,7 +1047,7 @@ export default function PriceTrackingPage() {
             <div className="absolute bottom-[20px] left-1/2 -translate-x-1/2 z-[20] flex items-center gap-[8px] pointer-events-auto" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
-                onClick={() => setViewerIndex(i => (i + 1) % viewerUrls.length)}
+                onClick={() => setViewerIndex(i => (i - 1 + viewerUrls.length) % viewerUrls.length)}
                 className="px-[12px] py-[6px] rounded-full bg-black/60 hover:bg-black/80 text-white text-[13px]"
               >
                 הקודם
@@ -1055,7 +1055,7 @@ export default function PriceTrackingPage() {
               <span className="px-[14px] py-[6px] rounded-full bg-black/60 text-white text-[13px] ltr-num">{viewerIndex + 1} / {viewerUrls.length}</span>
               <button
                 type="button"
-                onClick={() => setViewerIndex(i => (i - 1 + viewerUrls.length) % viewerUrls.length)}
+                onClick={() => setViewerIndex(i => (i + 1) % viewerUrls.length)}
                 className="px-[12px] py-[6px] rounded-full bg-black/60 hover:bg-black/80 text-white text-[13px]"
               >
                 הבא
