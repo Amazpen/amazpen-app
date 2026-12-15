@@ -17,6 +17,7 @@ import {
   type InstallmentInput,
   type OpenMonth,
 } from "@/lib/customerPayments/allocate";
+import { isAdhocInvoice, countsAsPaymentRecord, billingMonthAmounts } from "@/lib/customerPayments/adhocExpected";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -138,6 +139,10 @@ interface BillingInvoiceInput {
   issue_date: string;
   subtotal: number;
   source: "manual" | "auto_retainer";
+  // ADHOC-* rows are made by the DB trigger for a payment with no open
+  // invoice; see lib/customerPayments/adhocExpected.ts.
+  invoice_number?: string | null;
+  status?: string | null;
 }
 
 // Computed monthly billing row (derived from retainer + payments + manual invoices)
@@ -279,12 +284,17 @@ function computeBillingSummary(
   // These are extra work billed on top of the retainer, so their NET
   // subtotal is added to that month's expected amount. auto_retainer rows
   // are the retainer itself and would double count - they are filtered out.
+  // ADHOC invoices (made by the DB trigger for a payment that found no open
+  // invoice) are kept apart: they only cover payments beyond what the month
+  // already expected, so paying an open month always closes it.
   const manualByMonth = new Map<string, number>();
+  const adhocByMonth = new Map<string, number>();
   for (const inv of manualInvoices) {
     const d = parseDate(inv.issue_date);
     if (!d) continue;
     const key = `${d.getFullYear()}-${d.getMonth()}`;
-    manualByMonth.set(key, (manualByMonth.get(key) || 0) + Number(inv.subtotal));
+    const bucket = countsAsPaymentRecord(inv) ? adhocByMonth : manualByMonth;
+    bucket.set(key, (bucket.get(key) || 0) + Number(inv.subtotal));
   }
 
   const currentYear = today.getFullYear();
@@ -295,7 +305,7 @@ function computeBillingSummary(
   // in the iteration, even if it falls outside the retainer window (e.g.
   // setup-fee payment recorded on work_start_date when work_start_date <
   // retainer_start_date, or an extra-work invoice issued for a future month).
-  for (const extraKey of [...paidByMonth.keys(), ...manualByMonth.keys()]) {
+  for (const extraKey of [...paidByMonth.keys(), ...manualByMonth.keys(), ...adhocByMonth.keys()]) {
     if (monthsAsc.some((m) => `${m.year}-${m.month}` === extraKey)) continue;
     const [yStr, mStr] = extraKey.split("-");
     monthsAsc.push({ year: parseInt(yStr, 10), month: parseInt(mStr, 10) });
@@ -327,18 +337,13 @@ function computeBillingSummary(
     // Manual invoices are additive on top of the retainer forecast.
     expected += manualByMonth.get(key) || 0;
 
-    const paid = paidByMonth.get(key) || 0;
+    // expected / open / status come from one helper with one rounding rule,
+    // so a paid month never shows a ₪0.01 crumb (adhocExpected.ts).
+    const amounts = billingMonthAmounts(expected, paidByMonth.get(key) || 0, adhocByMonth.get(key) || 0);
+    const { paid, open, overpaid, status } = amounts;
+    expected = amounts.expected;
 
     if (expected === 0 && paid === 0) continue;
-
-    const open = Math.max(0, expected - paid);
-    const overpaid = Math.max(0, paid - expected);
-
-    let status: BillingRowStatus;
-    if (expected === 0 && paid > 0) status = 'overpaid';
-    else if (paid + 0.01 >= expected) status = 'paid';
-    else if (paid > 0) status = 'partial';
-    else status = 'open';
 
     const label = new Date(m.year, m.month, 1).toLocaleDateString('he-IL', {
       month: 'long',
@@ -497,6 +502,7 @@ export default function CustomersPage() {
     amount_paid: number;
     status: "open" | "partial" | "paid" | "cancelled";
     source: "manual" | "auto_retainer";
+    notes?: string | null;
   }>>([]);
   // Month-detail modal: key is "YYYY-M" (month 0-indexed) matching billingRow.key
   const [monthDetailKey, setMonthDetailKey] = useState<string | null>(null);
@@ -507,7 +513,7 @@ export default function CustomersPage() {
   // the GROSS amount the trigger credited to that invoice.
   const [paymentInvoiceLinks, setPaymentInvoiceLinks] = useState<Map<string, { invoice_id: string; invoice_number: string | null; notes: string | null; amount_allocated: number }>>(new Map());
   // Inline modal targets for invoice CRUD + paid-in-full flows
-  type InvoiceRow = { id: string; invoice_number: string | null; issue_date: string; subtotal: number; vat_amount: number; total_amount: number; amount_paid: number; status: "open" | "partial" | "paid" | "cancelled"; source: "manual" | "auto_retainer" };
+  type InvoiceRow = { id: string; invoice_number: string | null; issue_date: string; subtotal: number; vat_amount: number; total_amount: number; amount_paid: number; status: "open" | "partial" | "paid" | "cancelled"; source: "manual" | "auto_retainer"; notes?: string | null };
   const [editInvoice, setEditInvoice] = useState<InvoiceRow | null>(null);
   const [createInvoiceOpen, setCreateInvoiceOpen] = useState(false);
   const [paidInFullInvoice, setPaidInFullInvoice] = useState<InvoiceRow | null>(null);
@@ -765,7 +771,7 @@ export default function CustomersPage() {
     const [{ data: invData }, { data: linkData }] = await Promise.all([
       supabase
         .from("customer_invoices")
-        .select("id, invoice_number, issue_date, subtotal, vat_amount, total_amount, amount_paid, status, source")
+        .select("id, invoice_number, issue_date, subtotal, vat_amount, total_amount, amount_paid, status, source, notes")
         .eq("customer_id", customerId)
         .is("deleted_at", null)
         .order("issue_date", { ascending: false }),
@@ -786,6 +792,7 @@ export default function CustomersPage() {
         amount_paid: Number(r.amount_paid) || 0,
         status: r.status as "open" | "partial" | "paid" | "cancelled",
         source: r.source as "manual" | "auto_retainer",
+        notes: (r.notes as string | null) ?? null,
       })),
     );
     const linkMap = new Map<string, { invoice_id: string; invoice_number: string | null; notes: string | null; amount_allocated: number }>();
@@ -4803,7 +4810,18 @@ export default function CustomersPage() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => { setEditInvoice(inv); setSelectedInvoiceId(null); }}
+                    onClick={() => {
+                      // Fill the form here, not during render: a leftover form
+                      // from a closed dialog must never be saved onto this invoice.
+                      setInvForm({
+                        invoice_number: inv.invoice_number || "",
+                        issue_date: String(inv.issue_date).substring(0, 10),
+                        subtotal: String(inv.subtotal),
+                        notes: inv.notes || "",
+                      });
+                      setEditInvoice(inv);
+                      setSelectedInvoiceId(null);
+                    }}
                     className="flex-1 border-white/30 text-white text-[13px] hover:bg-white/10"
                   >
                     ערוך
@@ -4912,21 +4930,16 @@ export default function CustomersPage() {
       </Dialog>
 
       {/* Create/edit invoice modal */}
-      <Dialog open={createInvoiceOpen || !!editInvoice} onOpenChange={(open) => { if (!open) { setCreateInvoiceOpen(false); setEditInvoice(null); } }}>
+      <Dialog open={createInvoiceOpen || !!editInvoice} onOpenChange={(open) => { if (!open) { setCreateInvoiceOpen(false); setEditInvoice(null); setInvForm({ invoice_number: "", issue_date: "", subtotal: "", notes: "" }); } }}>
         <DialogContent className="bg-[#0F1535] border-[#4C526B] text-white sm:max-w-[440px] rounded-[20px] p-[20px]" dir="rtl">
           {(() => {
             const isEdit = !!editInvoice;
             const vatRate = Number(selectedItem?.business?.vat_percentage) || 0.18;
             const isForeign = selectedItem?.customer?.is_foreign || false;
-            // Prefill form when editInvoice changes
-            if (isEdit && invForm.subtotal === "" && editInvoice) {
-              setTimeout(() => setInvForm({
-                invoice_number: editInvoice.invoice_number || "",
-                issue_date: String(editInvoice.issue_date).substring(0, 10),
-                subtotal: String(editInvoice.subtotal),
-                notes: "",
-              }), 0);
-            }
+            // ADHOC-* invoices were made by the DB trigger to record a payment.
+            // Their number, date and amount are what the month's math reads
+            // (adhocExpected.ts), so only the notes can be edited.
+            const lockedAdhoc = isEdit && !!editInvoice && isAdhocInvoice(editInvoice);
             const subtotal = parseFloat(invForm.subtotal) || 0;
             const vat = isForeign ? 0 : subtotal * vatRate;
             const total = subtotal + vat;
@@ -4947,7 +4960,9 @@ export default function CustomersPage() {
                 notes: invForm.notes.trim() || null,
                 source: "manual",
               };
-              const { error } = isEdit
+              const { error } = lockedAdhoc
+                ? await supabase.from("customer_invoices").update({ notes: payload.notes }).eq("id", editInvoice!.id)
+                : isEdit
                 ? await supabase.from("customer_invoices").update(payload).eq("id", editInvoice!.id)
                 : await supabase.from("customer_invoices").insert(payload);
               if (error) { showToast("שגיאה בשמירה: " + error.message, "error"); return; }
@@ -4969,17 +4984,22 @@ export default function CustomersPage() {
                     <label className="text-[13px] text-white/70 text-right">אסמכתא / מספר חשבונית</label>
                     <Input value={invForm.invoice_number} onChange={(e) => setInvForm({ ...invForm, invoice_number: e.target.value })}
                       placeholder="לדוגמה: 2026-001"
-                      className="bg-[#0F1535] border border-[#727BA0] rounded-[7px] h-[40px] px-[8px] text-[13px] text-white text-center" />
+                      disabled={lockedAdhoc}
+                      className="bg-[#0F1535] border border-[#727BA0] rounded-[7px] h-[40px] px-[8px] text-[13px] text-white text-center disabled:opacity-60" />
+                    {lockedAdhoc && (
+                      <span className="text-[11px] text-white/50 text-right">חשבונית שנוצרה אוטומטית מתשלום. אפשר לשנות רק את ההערות.</span>
+                    )}
                   </div>
                   <div className="flex flex-col gap-[3px]">
                     <label className="text-[13px] text-white/70 text-right">תאריך הוצאה</label>
-                    <DatePickerField value={invForm.issue_date} onChange={(v) => setInvForm({ ...invForm, issue_date: v })} />
+                    <DatePickerField value={invForm.issue_date} onChange={(v) => setInvForm({ ...invForm, issue_date: v })} disabled={lockedAdhoc} />
                   </div>
                   <div className="flex flex-col gap-[3px]">
                     <label className="text-[13px] text-white/70 text-right">סכום (₪, לפני מע&quot;מ)</label>
                     <Input type="tel" value={invForm.subtotal} onChange={(e) => setInvForm({ ...invForm, subtotal: e.target.value })}
                       placeholder="0"
-                      className="bg-[#0F1535] border border-[#727BA0] rounded-[7px] h-[40px] px-[8px] text-[13px] text-white text-center" />
+                      disabled={lockedAdhoc}
+                      className="bg-[#0F1535] border border-[#727BA0] rounded-[7px] h-[40px] px-[8px] text-[13px] text-white text-center disabled:opacity-60" />
                     {subtotal > 0 && (
                       <span className="text-[11px] text-white/50 text-center">
                         ₪{subtotal.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} + מע&quot;מ ₪{vat.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} = ₪{total.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} כולל

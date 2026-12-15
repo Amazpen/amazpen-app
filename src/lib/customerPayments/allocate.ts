@@ -82,8 +82,19 @@ export function allocateCustomerPayment(
   const newest = eligible[eligible.length - 1];
   const out: AllocatedRow[] = [];
 
+  // Convert gross to net on the running total, not per installment: rounding
+  // each installment on its own drifts (36 x up to half an agora), which left
+  // months "open ₪0.10" after being paid in full. Each installment's net is
+  // the step in the rounded running total, so all nets add up to
+  // grossToNet(total gross) exactly.
+  let grossSoFar = 0;
+  let netSoFar = 0;
+
   for (const inst of installments) {
-    const net = grossToNet(inst.amountGross, vatRate);
+    grossSoFar += safeAmount(inst.amountGross);
+    const netTotal = grossToNet(grossSoFar, vatRate);
+    const net = round2(netTotal - netSoFar);
+    netSoFar = netTotal;
     if (net <= 0) continue;
 
     const rows: AllocatedRow[] = [];
