@@ -14,6 +14,7 @@ import SupplierSearchSelect from "@/components/ui/SupplierSearchSelect";
 import { DatePickerField } from "@/components/ui/date-picker-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { computeMarkezetVat, parseAmountInput } from "@/lib/suppliers/markezetVat";
 
 interface Business {
   id: string;
@@ -26,6 +27,8 @@ interface Supplier {
   name: string;
   waiting_for_coordinator: boolean;
   notes?: string | null;
+  vat_type?: string | null;
+  requires_vat?: boolean | null;
 }
 
 interface DBDeliveryNote {
@@ -65,6 +68,12 @@ export function ConsolidatedInvoiceModal({
   // so subsequent re-fetches (e.g. switching businesses inside the same open) don't
   // overwrite the user's manual selection.
   const initialDNLoadedRef = useRef(false);
+  // Edit mode: the status the markezet had when it was opened. A paid /
+  // partial / clarification status must survive an edit.
+  const loadedStatusRef = useRef<string | null>(null);
+  // Paid / partial / clarification markezet: "האם נסגר?" is locked, because
+  // reopening a paid markezet is not something an edit should do.
+  const [statusLocked, setStatusLocked] = useState(false);
 
   // Form state
   const [businesses, setBusinesses] = useState<Business[]>([]);
@@ -85,6 +94,9 @@ export function ConsolidatedInvoiceModal({
   // Delivery notes state - accordion by month/year
   const [allDeliveryNotes, setAllDeliveryNotes] = useState<DBDeliveryNote[]>([]);
   const [isLoadingNotes, setIsLoadingNotes] = useState(false);
+  // "supplierId|businessId" whose delivery notes loaded successfully. The
+  // markezet VAT is computed from those notes, so saving waits for them.
+  const [notesLoadedFor, setNotesLoadedFor] = useState("");
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set());
   const [expandedMonths, setExpandedMonths] = useState<Set<string>>(new Set());
 
@@ -274,6 +286,8 @@ export function ConsolidatedInvoiceModal({
       // status === 'pending' was saved when isClosed === 'yes', 'needs_review' when 'no'.
       setIsClosed(inv.status === "needs_review" ? "no" : "yes");
       setNotes(inv.notes || "");
+      loadedStatusRef.current = inv.status ?? null;
+      setStatusLocked(!!inv.status && inv.status !== "pending" && inv.status !== "needs_review");
 
       // Parse attachments — can be a plain URL or a JSON-array string (matches expenses page).
       const raw = inv.attachment_url || "";
@@ -312,7 +326,7 @@ export function ConsolidatedInvoiceModal({
 
       const { data: supplierData } = await supabase
         .from("suppliers")
-        .select("id, name, waiting_for_coordinator, notes")
+        .select("id, name, waiting_for_coordinator, notes, vat_type, requires_vat")
         .eq("business_id", selectedBusinessId)
         .eq("waiting_for_coordinator", true)
         .is("deleted_at", null)
@@ -325,7 +339,7 @@ export function ConsolidatedInvoiceModal({
       if (isEditMode && selectedSupplierId && !list.some(s => s.id === selectedSupplierId)) {
         const { data: extra } = await supabase
           .from("suppliers")
-          .select("id, name, waiting_for_coordinator, notes")
+          .select("id, name, waiting_for_coordinator, notes, vat_type, requires_vat")
           .eq("id", selectedSupplierId)
           .maybeSingle();
         if (extra) list = [extra, ...list];
@@ -342,11 +356,15 @@ export function ConsolidatedInvoiceModal({
     if (!selectedSupplierId || !selectedBusinessId) {
       setAllDeliveryNotes([]);
       setSelectedNoteIds(new Set());
+      setIsLoadingNotes(false);
+      setNotesLoadedFor("");
       return;
     }
 
+    let cancelled = false;
     const fetchUnlinkedDeliveryNotes = async () => {
       setIsLoadingNotes(true);
+      setNotesLoadedFor("");
       const supabase = createClient();
       // In edit mode also pull delivery notes already linked to this markezet
       // (invoice_id = editInvoiceId) so they stay visible and preselected.
@@ -360,6 +378,9 @@ export function ConsolidatedInvoiceModal({
         ? query.or(`invoice_id.is.null,invoice_id.eq.${editInvoiceId}`)
         : query.is("invoice_id", null);
       const { data } = await query;
+      // A newer supplier/business selection started its own fetch: drop this
+      // stale answer so it cannot replace the current supplier's notes.
+      if (cancelled) return;
 
       if (data) {
         setAllDeliveryNotes(data);
@@ -379,6 +400,7 @@ export function ConsolidatedInvoiceModal({
           initialDNLoadedRef.current = true;
         }
         setExpandedMonths(new Set());
+        setNotesLoadedFor(`${selectedSupplierId}|${selectedBusinessId}`);
       } else {
         setAllDeliveryNotes([]);
       }
@@ -386,6 +408,7 @@ export function ConsolidatedInvoiceModal({
     };
 
     fetchUnlinkedDeliveryNotes();
+    return () => { cancelled = true; };
   }, [selectedSupplierId, selectedBusinessId, isEditMode, editInvoiceId]);
 
   // Toggle single note selection
@@ -477,6 +500,8 @@ export function ConsolidatedInvoiceModal({
     setSelectedNoteIds(new Set());
     setExpandedMonths(new Set());
     initialDNLoadedRef.current = false;
+    loadedStatusRef.current = null;
+    setStatusLocked(false);
   };
 
   // Close popup
@@ -503,7 +528,8 @@ export function ConsolidatedInvoiceModal({
       showToast("יש להזין מספר חשבונית", "warning");
       return;
     }
-    if (!totalAmount || parseFloat(totalAmount) <= 0) {
+    const parsedTotal = parseAmountInput(totalAmount);
+    if (!Number.isFinite(parsedTotal) || parsedTotal <= 0) {
       showToast("יש להזין סכום חשבונית", "warning");
       return;
     }
@@ -515,6 +541,23 @@ export function ConsolidatedInvoiceModal({
       showToast("יש לבחור לפחות תעודת משלוח אחת", "warning");
       return;
     }
+    // VAT depends on the supplier's VAT setting and on the selected notes'
+    // VAT: never save before both loaded (edit mode fills the fields first).
+    if (
+      isLoadingSuppliers ||
+      isLoadingNotes ||
+      notesLoadedFor !== `${selectedSupplierId}|${selectedBusinessId}` ||
+      !suppliers.some(s => s.id === selectedSupplierId)
+    ) {
+      const stillLoading = isLoadingSuppliers || isLoadingNotes;
+      showToast(
+        stillLoading
+          ? "טוען נתונים, נסה שוב בעוד רגע"
+          : "לא הצלחנו לטעון את פרטי הספק או תעודות המשלוח. סגור ופתח שוב",
+        "warning",
+      );
+      return;
+    }
 
     setIsSubmitting(true);
 
@@ -522,13 +565,26 @@ export function ConsolidatedInvoiceModal({
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
 
-      const total = parseFloat(totalAmount);
+      const total = parsedTotal;
       const selectedBiz = businesses.find(b => b.id === selectedBusinessId);
-      const bizVatRate = Number(selectedBiz?.vat_percentage) || 0.18;
-      const subtotal = total / (1 + bizVatRate);
-      const vatAmount = total - subtotal;
-
-      const status = isClosed === "yes" ? "pending" : "needs_review";
+      const bizVatRate = selectedBiz?.vat_percentage != null ? Number(selectedBiz.vat_percentage) : 0.18;
+      const supplierRow = suppliers.find(s => s.id === selectedSupplierId);
+      const { subtotal, vatAmount } = computeMarkezetVat({
+        total,
+        businessVatRate: bizVatRate,
+        supplier: supplierRow,
+        linkedNotesVat: allDeliveryNotes
+          .filter(n => selectedNoteIds.has(n.id))
+          .map(n => n.vat_amount),
+      });
+      // Edit never downgrades a paid / partial / clarification markezet to
+      // pending: only the two statuses this form itself writes are toggled.
+      const formStatus = isClosed === "yes" ? "pending" : "needs_review";
+      const loadedStatus = loadedStatusRef.current;
+      const status =
+        isEditMode && loadedStatus && loadedStatus !== "pending" && loadedStatus !== "needs_review"
+          ? loadedStatus
+          : formStatus;
       // Match how expenses page reads attachment_url: single URL stays as-is,
       // multiple URLs are stored as a JSON-array string (parseAttachmentUrls handles both).
       const attachmentUrlField = uploadedFiles.length === 0
@@ -567,19 +623,29 @@ export function ConsolidatedInvoiceModal({
         // Reconcile linked delivery notes:
         //   - notes previously linked but now unselected → set invoice_id=null
         //   - notes newly selected → set invoice_id=editInvoiceId
-        const previouslyLinked = allDeliveryNotes
-          .filter(n => (n as { invoice_id?: string | null }).invoice_id === editInvoiceId)
-          .map(n => n.id);
+        // Read the linked notes straight from the DB by invoice_id: the list on
+        // screen only holds the CURRENT supplier's notes, so after a supplier or
+        // business switch the old supplier's notes would stay linked unseen.
+        const { data: linkedRows, error: linkedErr } = await supabase
+          .from("delivery_notes")
+          .select("id")
+          .eq("invoice_id", editInvoiceId);
+        if (linkedErr) throw linkedErr;
+        const previouslyLinked = (linkedRows || []).map(r => r.id as string);
         const previouslyLinkedSet = new Set(previouslyLinked);
         const toUnlink = previouslyLinked.filter(id => !selectedNoteIds.has(id));
         const toLink = Array.from(selectedNoteIds).filter(id => !previouslyLinkedSet.has(id));
+        let linkProblem = false;
 
         if (toUnlink.length > 0) {
           const { error: unlinkError } = await supabase
             .from("delivery_notes")
             .update({ invoice_id: null, is_verified: false })
             .in("id", toUnlink);
-          if (unlinkError) console.error("Error unlinking delivery notes:", unlinkError);
+          if (unlinkError) {
+            console.error("Error unlinking delivery notes:", unlinkError);
+            linkProblem = true;
+          }
         }
         if (toLink.length > 0) {
           const { error: linkError } = await supabase
@@ -588,15 +654,27 @@ export function ConsolidatedInvoiceModal({
             .in("id", toLink)
             .eq("business_id", selectedBusinessId)
             .eq("supplier_id", selectedSupplierId);
-          if (linkError) console.error("Error linking delivery notes:", linkError);
+          if (linkError) {
+            console.error("Error linking delivery notes:", linkError);
+            linkProblem = true;
+          }
         }
         // Sync is_verified on still-linked notes when the closed-state changed
         const stillLinked = Array.from(selectedNoteIds).filter(id => previouslyLinkedSet.has(id));
-        if (stillLinked.length > 0) {
-          await supabase
+        if (stillLinked.length > 0 && !statusLocked) {
+          const { error: verifyError } = await supabase
             .from("delivery_notes")
             .update({ is_verified: isClosed === "yes" })
             .in("id", stillLinked);
+          if (verifyError) {
+            console.error("Error updating delivery notes:", verifyError);
+            linkProblem = true;
+          }
+        }
+        if (linkProblem) {
+          showToast("המרכזת עודכנה אך היתה שגיאה בעדכון תעודות המשלוח", "warning");
+          handleClose();
+          return;
         }
       } else {
         // CREATE new markezet
@@ -957,9 +1035,13 @@ export function ConsolidatedInvoiceModal({
               {/* Is Closed - with red border like Bubble */}
               <div className="flex flex-col gap-[3px] border border-[#F64E60] rounded-[10px] p-[3px]" dir="rtl">
                 <label className="text-[15px] font-medium text-white text-right">האם נסגר?</label>
+                {statusLocked && (
+                  <span className="text-[13px] text-white/70 text-right">המרכזת כבר שולמה או בבירור, לכן אי אפשר לשנות כאן</span>
+                )}
                 <Select
                   value={isClosed || "__none__"}
                   onValueChange={(val) => setIsClosed(val === "__none__" ? "" : val)}
+                  disabled={statusLocked}
                 >
                   <SelectTrigger className="w-full h-[48px] bg-[#0F1535] text-[16px] text-center rounded-[5px] border-[#727BA0]">
                     <SelectValue placeholder="כן/לא" />
@@ -1032,7 +1114,7 @@ export function ConsolidatedInvoiceModal({
                 <Button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={isSubmitting || !selectedBusinessId || !selectedSupplierId || !invoiceNumber || !totalAmount || !isClosed || (!isEditMode && selectedNoteIds.size === 0)}
+                  disabled={isSubmitting || isLoadingSuppliers || isLoadingNotes || !selectedBusinessId || !selectedSupplierId || !invoiceNumber || !totalAmount || !isClosed || (!isEditMode && selectedNoteIds.size === 0)}
                   className="min-w-[40%] max-w-[40%] h-[40px] bg-[#0F1535] border border-[#0F1535] rounded-[5px] text-white text-[17px] font-semibold transition-all disabled:opacity-50 disabled:cursor-default hover:bg-[#1a2050]"
                 >
                   {isSubmitting ? (isEditMode ? "מעדכן..." : "שומר...") : (isEditMode ? "עדכון" : "שמירה")}

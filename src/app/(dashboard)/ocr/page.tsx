@@ -9,6 +9,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { computeMarkezetVat, type MarkezetSupplierVat } from '@/lib/suppliers/markezetVat';
 import { useRouter } from 'next/navigation';
 import { useDashboard } from '../layout';
 import { createClient } from '@/lib/supabase/client';
@@ -564,17 +565,17 @@ export default function OCRPage() {
       try {
         const { data: { user } } = await supabase.auth.getUser();
 
-        const bizVatRate = Number(businesses.find(b => b.id === formData.business_id)?.vat_percentage) || 0.18;
-        let supplierVatType: string | null = null;
+        const bizVatPct = businesses.find(b => b.id === formData.business_id)?.vat_percentage;
+        const bizVatRate = bizVatPct != null ? Number(bizVatPct) : 0.18;
+        let supplierVatRow: MarkezetSupplierVat | null = null;
         if (formData.supplier_id) {
           const { data: supRow } = await supabase
             .from('suppliers')
-            .select('vat_type')
+            .select('vat_type, requires_vat')
             .eq('id', formData.supplier_id)
             .maybeSingle();
-          supplierVatType = supRow?.vat_type ?? null;
+          supplierVatRow = supRow ?? null;
         }
-        const effectiveVatRate = supplierVatType === 'none' ? 0 : bizVatRate;
         // The date printed on the paper (תאריך ערך the user typed), kept on
         // every OCR-approved invoice for the accountant-facing views. Fixed-
         // expense slices write their own month into invoice_date and
@@ -1127,8 +1128,37 @@ export default function OCRPage() {
 
         } else if (formData.document_type === 'summary') {
           const total = parseFloat(formData.total_amount);
-          const subtotal = effectiveVatRate > 0 ? total / (1 + effectiveVatRate) : total;
-          const vatAmount = total - subtotal;
+          // Same markezet VAT rule as ConsolidatedInvoiceModal (markezetVat.ts):
+          // a new note's VAT by the supplier's VAT type; the markezet's VAT is
+          // the business-rate split for a regular supplier, or the sum of its
+          // notes' VAT (existing linked + new) for an exempt/partial one.
+          const summaryNoteVat = (noteTotal: number) =>
+            computeMarkezetVat({
+              total: noteTotal,
+              businessVatRate: bizVatRate,
+              // a new OCR note has no hand-typed VAT: 'partial' falls back to the full rate (as before)
+              supplier: supplierVatRow?.vat_type === 'partial' ? { ...supplierVatRow, vat_type: 'full' } : supplierVatRow,
+              linkedNotesVat: [],
+            }).vatAmount;
+          const existingNoteIds = formData.summary_existing_delivery_note_ids || [];
+          let existingNotesVat: number[] = [];
+          if (existingNoteIds.length > 0) {
+            const { data: exRows, error: exErr } = await supabase
+              .from('delivery_notes')
+              .select('vat_amount')
+              .in('id', existingNoteIds)
+              .eq('business_id', formData.business_id)
+              .eq('supplier_id', formData.supplier_id);
+            if (exErr) throw exErr;
+            existingNotesVat = (exRows || []).map(r => Number(r.vat_amount) || 0);
+          }
+          const newNotesVat = (formData.summary_delivery_notes || []).map(n => summaryNoteVat(parseFloat(n.total_amount)));
+          const { subtotal, vatAmount } = computeMarkezetVat({
+            total,
+            businessVatRate: bizVatRate,
+            supplier: supplierVatRow,
+            linkedNotesVat: [...existingNotesVat, ...newNotesVat],
+          });
           const isClosed = formData.summary_is_closed === 'yes';
 
           const { data: invoice, error: invoiceError } = await supabase
@@ -1181,8 +1211,8 @@ export default function OCRPage() {
           if (formData.summary_delivery_notes && formData.summary_delivery_notes.length > 0 && invoice) {
             const deliveryNotesData = formData.summary_delivery_notes.map(note => {
               const noteTotal = parseFloat(note.total_amount);
-              const noteSubtotal = effectiveVatRate > 0 ? noteTotal / (1 + effectiveVatRate) : noteTotal;
-              const noteVat = noteTotal - noteSubtotal;
+              const noteVat = summaryNoteVat(noteTotal);
+              const noteSubtotal = noteTotal - noteVat;
               return {
                 invoice_id: invoice.id,
                 business_id: formData.business_id,
