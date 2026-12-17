@@ -5004,19 +5004,26 @@ export default function CustomersPage() {
                     )}
                   </div>
                   <div className="flex flex-col gap-[3px]">
-                    <label className="text-[13px] text-white/70 text-right">תאריך הוצאה</label>
+                    <label className="text-[13px] text-white/70 text-right">תאריך החשבונית</label>
                     <DatePickerField value={invForm.issue_date} onChange={(v) => setInvForm({ ...invForm, issue_date: v })} disabled={lockedAdhoc} />
                   </div>
                   <div className="flex flex-col gap-[3px]">
-                    <label className="text-[13px] text-white/70 text-right">סכום (₪, לפני מע&quot;מ)</label>
+                    <label className="text-[13px] text-white/70 text-right">{isForeign ? 'סכום (₪, ללא מע"מ)' : 'סכום (₪, לפני מע"מ)'}</label>
                     <Input type="tel" value={invForm.subtotal} onChange={(e) => setInvForm({ ...invForm, subtotal: e.target.value })}
                       placeholder="0"
                       disabled={lockedAdhoc}
                       className="bg-[#0F1535] border border-[#727BA0] rounded-[7px] h-[40px] px-[8px] text-[13px] text-white text-center disabled:opacity-60" />
-                    {subtotal > 0 && (
+                    {subtotal > 0 && (isForeign ? (
+                      <span className="text-[11px] text-white/50 text-center">
+                        ₪{total.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} (ללא מע&quot;מ, לפי הגדרת הלקוח)
+                      </span>
+                    ) : (
                       <span className="text-[11px] text-white/50 text-center">
                         ₪{subtotal.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} + מע&quot;מ ₪{vat.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} = ₪{total.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} כולל
                       </span>
+                    ))}
+                    {!isForeign && !lockedAdhoc && (
+                      <span className="text-[11px] text-white/40 text-right">לקוח חו&quot;ל או עוסק פטור? מסמנים &quot;ללא מע&quot;מ&quot; בעריכת הלקוח.</span>
                     )}
                   </div>
                   <div className="flex flex-col gap-[3px]">

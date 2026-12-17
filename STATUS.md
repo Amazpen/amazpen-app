@@ -1,6 +1,6 @@
 # STATUS — Amazpen
 
-Last updated: 2026-12-15
+Last updated: 2026-12-17
 
 ## ▶ NOW (15.12 night, Netanel: "צריך לתקן כל באג", take the system far)
 
@@ -11,6 +11,13 @@ Markezet VAT fix is LIVE (commit cb6abcb2, live build 15.12 20:32). Bug queue, i
 4. Data, David decides (no edits without him): RC269003295 DONE 16.12 (David approved, VAT 0, subtotal 3979); 8 exempt markezets with notes VAT (line "8 old exempt-supplier markezets").
 5. Income-by-invoice decision page for Netanel (line "Income-by-invoice").
 6. Also check the 22.10 code-review maintenance list (next section; the list lives in the vault note `1 - projects/המצפן.md`): what is still open goes into this queue.
+
+## 17.12 evening: David on the "חשבונית חדשה" modal (customer page)
+
+- David: "can't change the VAT when adding an invoice" and "the date says הוצאה, it is income". Branch `fix/customer-invoice-vat-label`, committed locally, NOT pushed (client repo: Netanel approves the push).
+- VAT: not a code bug (checked). The modal already takes VAT from the customer's `is_foreign` ("ללא מע\"מ") flag; the test customer in David's screenshot (business "בדיקות") has it off, so 18% is right. David needs to tick the flag on that customer. Both payment triggers also read the flag (migration files read; live data: the one no-VAT customer's 3 auto invoices all have VAT 0; the live function body was not read).
+- Changed (UI text only, `customers/page.tsx` invoice modal): date label "תאריך הוצאה" -> "תאריך החשבונית" (the only use of that label in `src`); amount label and the summary line say "ללא מע\"מ" for a no-VAT customer instead of "+ מע\"מ ₪0"; a hint under the amount for VAT customers points to the "ללא מע\"מ" box in the customer edit. tsc 0, eslint clean, vitest 157/157. Not seen in the browser.
+- Found, NOT fixed (need Netanel): (1) "שולם במלואו" divides the remainder by 1.18 even for a no-VAT customer, while the trigger allocates the payment at 1x, so the invoice would stay ~15% open (read in code, not reproduced). (2) `/api/retainers/process` ignores `is_foreign` and does `vat_percentage || 18` then `/100`, while vat_percentage is stored as 0.18, so it adds 0.18% instead of 18% (read in code; whether the cron runs and for whom: not checked). (3) Editing an old invoice recomputes VAT from today's customer flag, contrary to the confirm text "invoices already made will not change". (4) A per-invoice VAT override for customers was not added: payments are grossed up by the customer flag in the trigger, so a no-VAT invoice on a VAT customer would be over-allocated; it is new development.
 
 ## ⚠️ NEXT, FIRST THING (top priority, set by Netanel 22.10)
 
