@@ -2359,7 +2359,20 @@ export default function CustomersPage() {
                 <Button
                   variant="ghost"
                   type="button"
-                  onClick={() => setFIsForeign(!fIsForeign)}
+                  onClick={() => {
+                    // Existing customer: the flag re-prices every past month
+                    // on screen (display multiplies live), while invoices
+                    // already written keep their VAT. Ask before changing it.
+                    const next = !fIsForeign;
+                    if (isEditMode && editingCustomer && next !== !!editingCustomer.is_foreign) {
+                      confirm(
+                        'שינוי המע"מ ללקוח קיים ישנה גם את הסכומים של החודשים הקודמים במסך הלקוח, בדשבורד ובתזרים. חשבוניות שכבר נוצרו לא ישתנו. להמשיך?',
+                        () => setFIsForeign(next),
+                      );
+                      return;
+                    }
+                    setFIsForeign(next);
+                  }}
                   className="flex items-center gap-[8px] px-0 hover:bg-transparent"
                 >
                   <div className={`w-[20px] h-[20px] rounded-[4px] border-2 flex items-center justify-center transition-colors ${fIsForeign ? 'bg-[#3F97FF] border-[#3F97FF]' : 'border-[#4C526B]'}`}>
