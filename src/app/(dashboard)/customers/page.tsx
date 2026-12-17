@@ -2354,6 +2354,25 @@ export default function CustomersPage() {
                 )}
               </div>
 
+              {/* ללא מע"מ: לקוח חו"ל או עוסק פטור (is_foreign) */}
+              <div className="flex items-center gap-[10px] py-[5px]">
+                <Button
+                  variant="ghost"
+                  type="button"
+                  onClick={() => setFIsForeign(!fIsForeign)}
+                  className="flex items-center gap-[8px] px-0 hover:bg-transparent"
+                >
+                  <div className={`w-[20px] h-[20px] rounded-[4px] border-2 flex items-center justify-center transition-colors ${fIsForeign ? 'bg-[#3F97FF] border-[#3F97FF]' : 'border-[#4C526B]'}`}>
+                    {fIsForeign && (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+                        <path d="M5 12L10 17L20 7" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+                      </svg>
+                    )}
+                  </div>
+                  <span className="text-[14px] text-white">ללא מע&quot;מ (לקוח חו&quot;ל או עוסק פטור)</span>
+                </Button>
+              </div>
+
               {/* סוג תשלום */}
               <div className="flex flex-col gap-[5px]">
                 <label className="text-[14px] font-medium text-white/80 text-right">סוג תשלום</label>
@@ -2677,25 +2696,6 @@ export default function CustomersPage() {
                     </div>
                   </div>
 
-                  {/* לקוח חו"ל */}
-                  <div className="flex items-center gap-[10px] py-[5px]">
-                    <Button
-                      variant="ghost"
-                      type="button"
-                      onClick={() => setFIsForeign(!fIsForeign)}
-                      className="flex items-center gap-[8px] px-0 hover:bg-transparent"
-                    >
-                      <div className={`w-[20px] h-[20px] rounded-[4px] border-2 flex items-center justify-center transition-colors ${fIsForeign ? 'bg-[#3F97FF] border-[#3F97FF]' : 'border-[#4C526B]'}`}>
-                        {fIsForeign && (
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-                            <path d="M5 12L10 17L20 7" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
-                          </svg>
-                        )}
-                      </div>
-                      <span className="text-[14px] text-white">לקוח חו&quot;ל (ללא מע&quot;מ)</span>
-                    </Button>
-                  </div>
-
                   {/* הסכם עבודה */}
                   <div className="flex flex-col gap-[5px]">
                     <label className="text-[14px] font-medium text-white text-right">הסכם עבודה</label>
@@ -3009,7 +3009,7 @@ export default function CustomersPage() {
                     {selectedItem.customer.is_foreign && (
                       <div className="flex items-center justify-center gap-[6px] mb-[15px]">
                         <Badge className="bg-[#3F97FF]/20 text-[#3F97FF] text-[12px] px-[10px] py-[3px] rounded-full font-bold">
-                          לקוח חו&quot;ל (ללא מע&quot;מ)
+                          ללא מע&quot;מ
                         </Badge>
                       </div>
                     )}
