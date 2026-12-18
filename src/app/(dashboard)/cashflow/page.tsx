@@ -395,8 +395,8 @@ export default function CashFlowPage() {
 
             // Last-month proration (David #2): if retainer_end_date is in
             // this month and earlier than the last day of month, only
-            // charge the days actually covered. Mirrors the logic in
-            // /api/retainers/process so the forecast = the eventual entry.
+            // charge the days actually covered. Mirrored the (now disabled)
+            // /api/retainers/process cron; income now comes from customer payments.
             let amountForMonth = netAmount;
             if (endRetDate) {
               const endD = new Date(endRetDate + "T00:00:00");
